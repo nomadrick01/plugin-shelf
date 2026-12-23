@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   getGitExcludePath,
   getPluginsConfigPath,
+  getSkillsConfigPath,
   isGitExcluded,
   readProjectStatus,
   setGitExclude,
   toggleProjectPlugin,
+  toggleProjectSkill,
   writeProjectPlugins,
+  writeProjectSkills,
 } from "../src/server/project-config.js";
 
 describe("project-config", () => {
@@ -112,7 +115,7 @@ describe("project-config", () => {
     );
   });
 
-  it("toggles .agents/plugins.json in .git/info/exclude without duplicating", async () => {
+  it("toggles both .agents/plugins.json and .agents/skills.json in .git/info/exclude without duplicating", async () => {
     await fs.mkdir(path.join(projectDir, ".git", "info"), { recursive: true });
     const excludePath = getGitExcludePath(projectDir);
     await fs.writeFile(excludePath, "# local excludes\n*.tmp\n");
@@ -123,12 +126,75 @@ describe("project-config", () => {
     await setGitExclude(projectDir, true);
     let content = await fs.readFile(excludePath, "utf8");
     expect(content.match(/\.agents\/plugins\.json/g)).toHaveLength(1);
+    expect(content.match(/\.agents\/skills\.json/g)).toHaveLength(1);
     expect(await isGitExcluded(projectDir)).toEqual({ isGitRepo: true, gitExcluded: true });
 
     await setGitExclude(projectDir, false);
     content = await fs.readFile(excludePath, "utf8");
     expect(content).toBe("# local excludes\n*.tmp\n");
     expect(await isGitExcluded(projectDir)).toEqual({ isGitRepo: true, gitExcluded: false });
+  });
+
+  it("manages .agents/skills.json with preservation and multi-library grouping", async () => {
+    const defaultSkillsDir = path.join(libraryDir, "skills");
+    const customSkillsDir = path.join(tmpRoot, "custom-library", "skills");
+    await Promise.all([
+      fs.mkdir(defaultSkillsDir, { recursive: true }),
+      fs.mkdir(customSkillsDir, { recursive: true }),
+    ]);
+
+    const skillsConfigPath = getSkillsConfigPath(projectDir);
+    await fs.mkdir(path.dirname(skillsConfigPath), { recursive: true });
+    await fs.writeFile(
+      skillsConfigPath,
+      JSON.stringify({
+        inherits: ["/shared/skills.json"],
+        entries: [{ path: "/other/skills", include_only: ["keep-skill"] }],
+      })
+    );
+
+    const skillDirMap = new Map<string, string>([
+      ["default-skill", defaultSkillsDir],
+      ["custom-skill", customSkillsDir],
+    ]);
+
+    await writeProjectSkills(
+      projectDir,
+      [defaultSkillsDir, customSkillsDir],
+      ["default-skill", "custom-skill"],
+      skillDirMap
+    );
+
+    const status = await readProjectStatus(
+      "p1",
+      projectDir,
+      [path.join(libraryDir, "plugins")],
+      [],
+      undefined,
+      {
+        skillDirs: [defaultSkillsDir, customSkillsDir],
+        installedShelfSkillIds: ["default-skill", "custom-skill"],
+        skillDirMap,
+      }
+    );
+    expect(status.enabledSkills).toEqual(["custom-skill", "default-skill"]);
+    expect(status.skillsConfigExists).toBe(true);
+    expect(status.hasOtherSkillEntries).toBe(true);
+
+    await toggleProjectSkill(
+      projectDir,
+      [defaultSkillsDir, customSkillsDir],
+      "custom-skill",
+      false,
+      ["default-skill", "custom-skill"],
+      skillDirMap
+    );
+
+    const written = JSON.parse(await fs.readFile(skillsConfigPath, "utf8"));
+    expect(written.inherits).toEqual(["/shared/skills.json"]);
+    expect(written.entries).toHaveLength(2);
+    expect(written.entries[0]).toEqual({ path: "/other/skills", include_only: ["keep-skill"] });
+    expect(written.entries[1].include_only).toEqual(["default-skill"]);
   });
 
   it("rejects path traversal plugin IDs", async () => {

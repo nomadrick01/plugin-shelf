@@ -1,3 +1,4 @@
+import path from "node:path";
 import fs from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -11,16 +12,26 @@ import { pickFolderNative } from "./folder-picker.js";
 import { inspectPlugin } from "./plugin-inspector.js";
 import { importPlugin, movePlugin, removeFromShelf } from "./plugin-mover.js";
 import {
+  migrateLegacyDefaultLibrary,
   scanAllShelfLibraries,
   scanFolderForPlugins,
   scanPluginDirectory,
 } from "./plugin-scanner.js";
 import {
+  readProjectSkillsStatus,
   readProjectStatus,
   setGitExclude,
   toggleProjectPlugin,
+  toggleProjectSkill,
   writeProjectPlugins,
+  writeProjectSkills,
 } from "./project-config.js";
+import {
+  inspectSkill,
+  moveSkill,
+  removeSkillFromShelf,
+  scanSkillDirectory,
+} from "./skill-utils.js";
 import { StateStore } from "./state-store.js";
 
 export const APP_RESOURCE_URI = "ui://plugin-shelf/app.html";
@@ -45,17 +56,30 @@ function errorResult(err: unknown) {
   };
 }
 
+function toChildDirMap(libraryMap: Map<string, string>, subdir: "plugins" | "skills"): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const [id, libDir] of libraryMap.entries()) {
+    result.set(id, path.join(libDir, subdir));
+  }
+  return result;
+}
+
 export async function buildAppStateSnapshot(
   config: ShelfConfig,
   store: StateStore
 ): Promise<AppStateSnapshot> {
+  await migrateLegacyDefaultLibrary(config.libraryDir);
   const state = await store.read();
-  const [shelfScan, globalPlugins] = await Promise.all([
+  const [shelfScan, globalPlugins, globalSkills] = await Promise.all([
     scanAllShelfLibraries(config.libraryDir, state.customLibraryDirs, config.pluginRoot),
     scanPluginDirectory(config.globalPluginsDir, "global", config.pluginRoot),
+    scanSkillDirectory(config.globalSkillsDir, "global"),
   ]);
 
-  const installedShelfIds = shelfScan.plugins.map((p) => p.id);
+  const installedShelfPluginIds = shelfScan.plugins.map((p) => p.id);
+  const installedShelfSkillIds = shelfScan.skills.map((s) => s.id);
+  const pluginDirMap = toChildDirMap(shelfScan.pluginLibraryMap, "plugins");
+  const skillDirMap = toChildDirMap(shelfScan.skillLibraryMap, "skills");
   const projectStatuses: Record<string, ProjectStatus> = {};
 
   await Promise.all(
@@ -63,31 +87,45 @@ export async function buildAppStateSnapshot(
       projectStatuses[project.id] = await readProjectStatus(
         project.id,
         project.path,
-        shelfScan.allLibraryDirs,
-        installedShelfIds,
-        shelfScan.pluginLibraryMap
+        shelfScan.allPluginDirs,
+        installedShelfPluginIds,
+        pluginDirMap,
+        {
+          skillDirs: shelfScan.allSkillDirs,
+          installedShelfSkillIds,
+          skillDirMap,
+        }
       );
     })
   );
 
   return {
-    env: toEnvPaths(config, shelfScan.customLibraryInfos),
+    env: toEnvPaths(
+      config,
+      shelfScan.customLibraryInfos,
+      shelfScan.defaultHasPluginsDir,
+      shelfScan.defaultHasSkillsDir
+    ),
     activeProjectId: state.activeProjectId,
     projects: state.projects,
     projectStatuses,
     shelfPlugins: shelfScan.plugins,
     globalPlugins,
+    shelfSkills: shelfScan.skills,
+    globalSkills,
     presets: state.presets,
   };
 }
 
 function summarizeSnapshot(snapshot: AppStateSnapshot): string {
   const activeProject = snapshot.projects.find((p) => p.id === snapshot.activeProjectId);
-  const activeCount = activeProject
-    ? snapshot.projectStatuses[activeProject.id]?.enabledPlugins.length ?? 0
-    : 0;
-  const projectLabel = activeProject ? `${activeProject.name} (${activeCount} enabled)` : "none";
-  return `Plugin Shelf ready — Active project: ${projectLabel}. Shelf: ${snapshot.shelfPlugins.length}, Global: ${snapshot.globalPlugins.length}, Presets: ${snapshot.presets.length}.`;
+  const status = activeProject ? snapshot.projectStatuses[activeProject.id] : undefined;
+  const activePluginCount = status?.enabledPlugins.length ?? 0;
+  const activeSkillCount = status?.enabledSkills.length ?? 0;
+  const projectLabel = activeProject
+    ? `${activeProject.name} (${activePluginCount} plugins, ${activeSkillCount} skills enabled)`
+    : "none";
+  return `Plugin Shelf ready — Active project: ${projectLabel}. Shelf: ${snapshot.shelfPlugins.length} plugins / ${snapshot.shelfSkills.length} skills, Global: ${snapshot.globalPlugins.length} plugins / ${snapshot.globalSkills.length} skills, Presets: ${snapshot.presets.length}.`;
 }
 
 export function createShelfMcpServer(config: ShelfConfig): McpServer {
@@ -304,11 +342,11 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         );
         await toggleProjectPlugin(
           project.path,
-          shelfScan.allLibraryDirs,
+          shelfScan.allPluginDirs,
           pluginId,
           enabled,
           shelfScan.plugins.map((p) => p.id),
-          shelfScan.pluginLibraryMap
+          toChildDirMap(shelfScan.pluginLibraryMap, "plugins")
         );
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(
@@ -346,9 +384,9 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         );
         await writeProjectPlugins(
           project.path,
-          shelfScan.allLibraryDirs,
+          shelfScan.allPluginDirs,
           pluginIds,
-          shelfScan.pluginLibraryMap
+          toChildDirMap(shelfScan.pluginLibraryMap, "plugins")
         );
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(`Updated plugins for ${project.name}.`, snapshot);
@@ -359,10 +397,90 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
   );
 
   server.registerTool(
+    "shelf_toggle_skill",
+    {
+      title: "Toggle Skill",
+      description: "Enable or disable a shelf skill for a project.",
+      inputSchema: {
+        projectId: z.string().min(1),
+        skillId: z.string().min(1),
+        enabled: z.boolean(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ projectId, skillId, enabled }) => {
+      try {
+        const state = await store.read();
+        const project = state.projects.find((p) => p.id === projectId);
+        if (!project) {
+          throw new Error(`Project not found: ${projectId}`);
+        }
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        await toggleProjectSkill(
+          project.path,
+          shelfScan.allSkillDirs,
+          skillId,
+          enabled,
+          shelfScan.skills.map((s) => s.id),
+          toChildDirMap(shelfScan.skillLibraryMap, "skills")
+        );
+        const snapshot = await buildAppStateSnapshot(config, store);
+        return okResult(
+          `${enabled ? "Enabled" : "Disabled"} skill "${skillId}" for ${project.name}.`,
+          snapshot
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "shelf_set_project_skills",
+    {
+      title: "Set Project Skills",
+      description: "Replace the shelf skills include_only list for a project.",
+      inputSchema: {
+        projectId: z.string().min(1),
+        skillIds: z.array(z.string()),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ projectId, skillIds }) => {
+      try {
+        const state = await store.read();
+        const project = state.projects.find((p) => p.id === projectId);
+        if (!project) {
+          throw new Error(`Project not found: ${projectId}`);
+        }
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        await writeProjectSkills(
+          project.path,
+          shelfScan.allSkillDirs,
+          skillIds,
+          toChildDirMap(shelfScan.skillLibraryMap, "skills")
+        );
+        const snapshot = await buildAppStateSnapshot(config, store);
+        return okResult(`Updated skills for ${project.name}.`, snapshot);
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
     "shelf_toggle_git_exclude",
     {
       title: "Toggle Git Exclude",
-      description: "Add or remove .agents/plugins.json from .git/info/exclude.",
+      description: "Add or remove .agents/plugins.json and .agents/skills.json from .git/info/exclude.",
       inputSchema: {
         projectId: z.string().min(1),
         exclude: z.boolean(),
@@ -380,8 +498,8 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(
           exclude
-            ? `Added .agents/plugins.json to .git/info/exclude in ${project.name}.`
-            : `Removed .agents/plugins.json from .git/info/exclude in ${project.name}.`,
+            ? `Added .agents/plugins.json and .agents/skills.json to .git/info/exclude in ${project.name}.`
+            : `Removed .agents/plugins.json and .agents/skills.json from .git/info/exclude in ${project.name}.`,
           snapshot
         );
       } catch (err) {
@@ -394,12 +512,13 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     "shelf_save_preset",
     {
       title: "Save Preset",
-      description: "Create or update a named plugin preset.",
+      description: "Create or update a named plugin and skill preset.",
       inputSchema: {
         id: z.string().optional(),
         name: z.string().min(1),
         description: z.string().optional(),
         plugins: z.array(z.string()),
+        skills: z.array(z.string()).optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -464,42 +583,72 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
           state.customLibraryDirs,
           config.pluginRoot
         );
-        const shelfIdSet = new Set(shelfScan.plugins.map((p) => p.id));
+        const shelfPluginIdSet = new Set(shelfScan.plugins.map((p) => p.id));
+        const shelfSkillIdSet = new Set(shelfScan.skills.map((s) => s.id));
+        const pluginDirMap = toChildDirMap(shelfScan.pluginLibraryMap, "plugins");
+        const skillDirMap = toChildDirMap(shelfScan.skillLibraryMap, "skills");
 
-        const available = preset.plugins.filter((id) => shelfIdSet.has(id));
-        const missingPlugins = preset.plugins.filter((id) => !shelfIdSet.has(id));
+        const availablePlugins = preset.plugins.filter((id) => shelfPluginIdSet.has(id));
+        const missingPlugins = preset.plugins.filter((id) => !shelfPluginIdSet.has(id));
 
-        let nextIds = available;
+        const presetSkills = preset.skills ?? [];
+        const availableSkills = presetSkills.filter((id) => shelfSkillIdSet.has(id));
+        const missingSkills = presetSkills.filter((id) => !shelfSkillIdSet.has(id));
+
+        let nextPluginIds = availablePlugins;
+        let nextSkillIds = availableSkills;
         if (mode === "merge") {
-          const current = await readProjectStatus(
-            project.id,
-            project.path,
-            shelfScan.allLibraryDirs,
-            shelfScan.plugins.map((p) => p.id),
-            shelfScan.pluginLibraryMap
-          );
+          const [current, currentSkills] = await Promise.all([
+            readProjectStatus(
+              project.id,
+              project.path,
+              shelfScan.allPluginDirs,
+              shelfScan.plugins.map((p) => p.id),
+              pluginDirMap
+            ),
+            readProjectSkillsStatus(
+              project.path,
+              shelfScan.allSkillDirs,
+              shelfScan.skills.map((s) => s.id),
+              skillDirMap
+            ),
+          ]);
           if (current.configParseError) {
             throw new Error(`Refusing to modify malformed .agents/plugins.json: ${current.configParseError}`);
           }
-          nextIds = Array.from(new Set([...current.enabledPlugins, ...available]));
+          if (currentSkills.configParseError) {
+            throw new Error(`Refusing to modify malformed .agents/skills.json: ${currentSkills.configParseError}`);
+          }
+          nextPluginIds = Array.from(new Set([...current.enabledPlugins, ...availablePlugins]));
+          nextSkillIds = Array.from(new Set([...currentSkills.enabledIds, ...availableSkills]));
         }
 
         await writeProjectPlugins(
           project.path,
-          shelfScan.allLibraryDirs,
-          nextIds,
-          shelfScan.pluginLibraryMap
+          shelfScan.allPluginDirs,
+          nextPluginIds,
+          pluginDirMap
         );
+        await writeProjectSkills(
+          project.path,
+          shelfScan.allSkillDirs,
+          nextSkillIds,
+          skillDirMap
+        );
+
         const snapshot = await buildAppStateSnapshot(config, store);
         const result: ApplyPresetResult = {
           state: snapshot,
-          appliedCount: available.length,
+          appliedCount: availablePlugins.length,
           missingPlugins,
+          appliedSkillsCount: availableSkills.length,
+          missingSkills,
         };
+        const missingTotal = missingPlugins.length + missingSkills.length;
         const missingNote =
-          missingPlugins.length > 0 ? ` (${missingPlugins.length} missing from shelf)` : "";
+          missingTotal > 0 ? ` (${missingTotal} missing from shelf)` : "";
         return okResult(
-          `Applied preset "${preset.name}" (${available.length} plugins)${missingNote}.`,
+          `Applied preset "${preset.name}" (${availablePlugins.length} plugins, ${availableSkills.length} skills)${missingNote}.`,
           result
         );
       } catch (err) {
@@ -529,10 +678,46 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
             state.customLibraryDirs,
             config.pluginRoot
           );
-          baseDir = shelfScan.pluginLibraryMap.get(pluginId) ?? config.libraryDir;
+          const libDir = shelfScan.pluginLibraryMap.get(pluginId) ?? config.libraryDir;
+          baseDir = path.join(libDir, "plugins");
         }
         const inspection = await inspectPlugin(pluginId, location, baseDir, config.pluginRoot);
         return okResult(`Inspected "${inspection.plugin.displayName}".`, inspection);
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "shelf_inspect_skill",
+    {
+      title: "Inspect Skill",
+      description: "Inspect a skill's metadata and file listing.",
+      inputSchema: {
+        skillId: z.string().min(1),
+        location: z.enum(["shelf", "global"]),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ skillId, location }) => {
+      try {
+        let baseDir = config.globalSkillsDir;
+        let libDir: string | undefined;
+        let isCustomLibrary: boolean | undefined;
+        if (location === "shelf") {
+          const state = await store.read();
+          const shelfScan = await scanAllShelfLibraries(
+            config.libraryDir,
+            state.customLibraryDirs,
+            config.pluginRoot
+          );
+          libDir = shelfScan.skillLibraryMap.get(skillId) ?? config.libraryDir;
+          isCustomLibrary = libDir !== config.libraryDir;
+          baseDir = path.join(libDir, "skills");
+        }
+        const inspection = await inspectSkill(skillId, location, baseDir, libDir, isCustomLibrary);
+        return okResult(`Inspected skill "${inspection.skill.displayName}".`, inspection);
       } catch (err) {
         return errorResult(err);
       }
@@ -552,6 +737,9 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ pluginId, direction }) => {
       try {
+        if (direction === "to_shelf") {
+          await migrateLegacyDefaultLibrary(config.libraryDir);
+        }
         let shelfLibDir = config.libraryDir;
         if (direction === "to_global") {
           const state = await store.read();
@@ -575,11 +763,46 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
   );
 
   server.registerTool(
+    "shelf_move_skill",
+    {
+      title: "Move Skill",
+      description: "Move a skill between global skills and the shelf library.",
+      inputSchema: {
+        skillId: z.string().min(1),
+        direction: z.enum(["to_shelf", "to_global"]),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ skillId, direction }) => {
+      try {
+        let shelfLibDir = config.libraryDir;
+        if (direction === "to_global") {
+          const state = await store.read();
+          const shelfScan = await scanAllShelfLibraries(
+            config.libraryDir,
+            state.customLibraryDirs,
+            config.pluginRoot
+          );
+          shelfLibDir = shelfScan.skillLibraryMap.get(skillId) ?? config.libraryDir;
+        }
+        await moveSkill(config, skillId, direction, shelfLibDir);
+        const snapshot = await buildAppStateSnapshot(config, store);
+        return okResult(
+          `Moved skill "${skillId}" to ${direction === "to_shelf" ? "shelf library" : "global skills"}.`,
+          snapshot
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
     "shelf_add_library_dir",
     {
       title: "Add Custom Library Folder",
       description:
-        "Register a custom library folder so plugins inside it are automatically discovered as shelf items.",
+        "Register a custom library folder containing a plugins/ and/or skills/ subdirectory.",
       inputSchema: {
         path: z.string().min(1),
       },
@@ -589,10 +812,11 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
       try {
         const added = await store.addCustomLibraryDir(folderPath, config.libraryDir);
         const snapshot = await buildAppStateSnapshot(config, store);
-        const count =
-          snapshot.env.customLibraryDirs.find((d) => d.path === added.path)?.pluginCount ?? 0;
+        const info = snapshot.env.customLibraryDirs.find((d) => d.path === added.path);
+        const pluginCount = info?.pluginCount ?? 0;
+        const skillCount = info?.skillCount ?? 0;
         return okResult(
-          `Added library folder (${count} plugin(s) discovered).`,
+          `Added library folder (${pluginCount} plugin(s), ${skillCount} skill(s) discovered).`,
           snapshot
         );
       } catch (err) {
@@ -666,6 +890,7 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ sourcePath, mode, targetId }) => {
       try {
+        await migrateLegacyDefaultLibrary(config.libraryDir);
         const imported = await importPlugin(config, sourcePath, mode, targetId);
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(`Imported "${imported.id}" (${mode}).`, snapshot);
@@ -698,6 +923,35 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         await removeFromShelf(config, pluginId, confirmDeleteDirectory, owningDir);
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(`Removed "${pluginId}" from shelf library.`, snapshot);
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "shelf_remove_skill_from_shelf",
+    {
+      title: "Remove Skill from Shelf",
+      description: "Unlink a symlinked skill or delete a copied directory from the shelf library.",
+      inputSchema: {
+        skillId: z.string().min(1),
+        confirmDeleteDirectory: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ skillId, confirmDeleteDirectory }) => {
+      try {
+        const state = await store.read();
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        const owningDir = shelfScan.skillLibraryMap.get(skillId) ?? config.libraryDir;
+        await removeSkillFromShelf(config, skillId, confirmDeleteDirectory, owningDir);
+        const snapshot = await buildAppStateSnapshot(config, store);
+        return okResult(`Removed skill "${skillId}" from shelf library.`, snapshot);
       } catch (err) {
         return errorResult(err);
       }

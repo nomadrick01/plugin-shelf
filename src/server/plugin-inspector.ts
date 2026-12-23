@@ -28,7 +28,7 @@ export interface PluginManifestMeta {
   manifestValid: boolean;
 }
 
-function parseFrontmatter(content: string): Record<string, string> {
+export function parseFrontmatter(content: string): Record<string, string> {
   const result: Record<string, string> = {};
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return result;

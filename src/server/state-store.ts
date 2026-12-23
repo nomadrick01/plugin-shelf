@@ -54,6 +54,9 @@ function sanitizePresetRecord(raw: unknown): PresetRecord | null {
     name: raw.name,
     description: typeof raw.description === "string" ? raw.description : null,
     plugins: Array.from(new Set(raw.plugins.filter((p): p is string => typeof p === "string"))).sort(),
+    skills: Array.isArray(raw.skills)
+      ? Array.from(new Set(raw.skills.filter((s): s is string => typeof s === "string"))).sort()
+      : [],
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -179,6 +182,7 @@ export class StateStore {
     name: string;
     description?: string;
     plugins: string[];
+    skills?: string[];
   }): Promise<{ state: PersistedState; preset: PresetRecord }> {
     const name = input.name.trim();
     if (!name) {
@@ -198,16 +202,26 @@ export class StateStore {
       existing.name = name;
       existing.description = description;
       existing.plugins = plugins;
+      if (input.skills !== undefined) {
+        existing.skills = Array.from(
+          new Set(input.skills.map((s) => s.trim()).filter(Boolean))
+        ).sort();
+      }
       existing.updatedAt = now;
       await this.write(state);
       return { state, preset: existing };
     }
+
+    const skills = input.skills
+      ? Array.from(new Set(input.skills.map((s) => s.trim()).filter(Boolean))).sort()
+      : [];
 
     const preset: PresetRecord = {
       id: createPresetId(name),
       name,
       description,
       plugins,
+      skills,
       createdAt: now,
       updatedAt: now,
     };
@@ -238,6 +252,15 @@ export class StateStore {
     }
     if (!(await isDirectory(normalizedPath))) {
       throw new Error(`Library folder does not exist or is not a directory: ${normalizedPath}`);
+    }
+    const [hasPluginsDir, hasSkillsDir] = await Promise.all([
+      isDirectory(path.join(normalizedPath, "plugins")),
+      isDirectory(path.join(normalizedPath, "skills")),
+    ]);
+    if (!hasPluginsDir && !hasSkillsDir) {
+      throw new Error(
+        "Library folder must contain a 'plugins' or 'skills' subdirectory (or both)."
+      );
     }
 
     const state = await this.read();

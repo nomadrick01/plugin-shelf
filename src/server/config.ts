@@ -8,6 +8,7 @@ export interface ShelfConfig {
   dataDir: string;
   libraryDir: string;
   globalPluginsDir: string;
+  globalSkillsDir: string;
   htmlPath: string;
   stateFilePath: string;
 }
@@ -87,6 +88,11 @@ export function resolveConfig(argv: string[] = process.argv.slice(2)): ShelfConf
     envGlobalDir || path.join(home, ".gemini", "config", "plugins")
   );
 
+  const envGlobalSkillsDir = process.env.PLUGIN_SHELF_GLOBAL_SKILLS_DIR?.trim();
+  const globalSkillsDir = normalizeAbsolutePath(
+    envGlobalSkillsDir || path.join(home, ".gemini", "config", "skills")
+  );
+
   const envHtmlPath = process.env.PLUGIN_SHELF_APP_HTML?.trim();
   const htmlPath = normalizeAbsolutePath(
     envHtmlPath || path.join(pluginRoot, "dist", "ui", "index.html")
@@ -97,6 +103,7 @@ export function resolveConfig(argv: string[] = process.argv.slice(2)): ShelfConf
     dataDir,
     libraryDir,
     globalPluginsDir,
+    globalSkillsDir,
     htmlPath,
     stateFilePath: path.join(dataDir, "state.json"),
   };
@@ -104,13 +111,18 @@ export function resolveConfig(argv: string[] = process.argv.slice(2)): ShelfConf
 
 export function toEnvPaths(
   config: ShelfConfig,
-  customLibraryDirs: CustomLibraryDirInfo[] = []
+  customLibraryDirs: CustomLibraryDirInfo[] = [],
+  defaultHasPluginsDir = false,
+  defaultHasSkillsDir = false
 ): EnvPaths {
   return {
     libraryDir: config.libraryDir,
     libraryDirDisplay: toTildePath(config.libraryDir),
+    defaultHasPluginsDir,
+    defaultHasSkillsDir,
     customLibraryDirs,
     globalPluginsDir: config.globalPluginsDir,
+    globalSkillsDir: config.globalSkillsDir,
     dataDir: config.dataDir,
   };
 }

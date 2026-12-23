@@ -22,10 +22,12 @@ describe("plugin-mover", () => {
     const dataDir = path.join(tmpRoot, "data");
     const libraryDir = path.join(dataDir, "library");
     const globalPluginsDir = path.join(tmpRoot, "global");
+    const globalSkillsDir = path.join(tmpRoot, "global-skills");
     const pluginRoot = path.join(tmpRoot, "self-plugin-shelf");
     await Promise.all([
       fs.mkdir(libraryDir, { recursive: true }),
       fs.mkdir(globalPluginsDir, { recursive: true }),
+      fs.mkdir(globalSkillsDir, { recursive: true }),
       fs.mkdir(pluginRoot, { recursive: true }),
     ]);
     config = {
@@ -33,6 +35,7 @@ describe("plugin-mover", () => {
       dataDir,
       libraryDir,
       globalPluginsDir,
+      globalSkillsDir,
       htmlPath: path.join(pluginRoot, "dist", "ui", "index.html"),
       stateFilePath: path.join(dataDir, "state.json"),
     };
@@ -47,16 +50,17 @@ describe("plugin-mover", () => {
 
     await movePlugin(config, "demo", "to_shelf");
     await expect(fs.lstat(path.join(config.globalPluginsDir, "demo"))).rejects.toThrow();
-    expect((await fs.lstat(path.join(config.libraryDir, "demo"))).isDirectory()).toBe(true);
+    expect((await fs.lstat(path.join(config.libraryDir, "plugins", "demo"))).isDirectory()).toBe(true);
 
     await movePlugin(config, "demo", "to_global");
-    await expect(fs.lstat(path.join(config.libraryDir, "demo"))).rejects.toThrow();
+    await expect(fs.lstat(path.join(config.libraryDir, "plugins", "demo"))).rejects.toThrow();
     expect((await fs.lstat(path.join(config.globalPluginsDir, "demo"))).isDirectory()).toBe(true);
   });
 
   it("rejects move on conflict (including broken symlink)", async () => {
     await writeSamplePlugin(path.join(config.globalPluginsDir, "dup"), "dup");
-    await fs.symlink("/nonexistent/target", path.join(config.libraryDir, "dup"));
+    await fs.mkdir(path.join(config.libraryDir, "plugins"), { recursive: true });
+    await fs.symlink("/nonexistent/target", path.join(config.libraryDir, "plugins", "dup"));
 
     await expect(movePlugin(config, "dup", "to_shelf")).rejects.toThrow(/Conflict/i);
   });
@@ -65,7 +69,8 @@ describe("plugin-mover", () => {
     await writeSamplePlugin(path.join(config.globalPluginsDir, "plugin-shelf"), "plugin-shelf");
     await expect(movePlugin(config, "plugin-shelf", "to_shelf")).rejects.toThrow(/protected/i);
 
-    await fs.symlink(config.pluginRoot, path.join(config.libraryDir, "custom-alias"));
+    await fs.mkdir(path.join(config.libraryDir, "plugins"), { recursive: true });
+    await fs.symlink(config.pluginRoot, path.join(config.libraryDir, "plugins", "custom-alias"));
     await expect(removeFromShelf(config, "custom-alias")).rejects.toThrow(/protected/i);
   });
 

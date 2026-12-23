@@ -1,5 +1,7 @@
 export type PluginLocation = "shelf" | "global";
 
+export type ItemKind = "plugin" | "skill";
+
 export interface PluginCounts {
   skills: number;
   agents: number;
@@ -23,6 +25,25 @@ export interface PluginSummary {
   description: string | null;
   manifestValid: boolean;
   counts: PluginCounts;
+}
+
+export interface SkillSummary {
+  id: string; // Directory / symlink name
+  location: PluginLocation;
+  path: string; // Absolute path in shelf <lib>/skills or global skills dir
+  libraryDir?: string; // Parent <library> directory for shelf skills
+  isCustomLibrary?: boolean; // True when sourced from a user-added custom library folder
+  isSymlink: boolean;
+  symlinkTarget: string | null; // Resolved target if symlink
+  isBrokenSymlink: boolean;
+  displayName: string; // frontmatter.name || id
+  description: string | null;
+  skillValid: boolean; // True when SKILL.md exists and is readable
+}
+
+export interface SkillInspection {
+  skill: SkillSummary;
+  files: string[]; // Up to 50 relative file paths inside skill dir
 }
 
 export interface SkillInfo {
@@ -77,8 +98,12 @@ export interface ProjectStatus {
   configExists: boolean;
   configParseError: string | null;
   hasOtherEntries: boolean; // True if plugins.json has unrelated entries or inherits
+  enabledSkills: string[]; // Skill IDs currently in shelf entry's include_only
+  skillsConfigExists: boolean;
+  skillsConfigParseError: string | null;
+  hasOtherSkillEntries: boolean; // True if skills.json has unrelated entries or inherits
   isGitRepo: boolean;
-  gitExcluded: boolean; // True if .agents/plugins.json is in .git/info/exclude
+  gitExcluded: boolean; // True if .agents/plugins.json or .agents/skills.json is in .git/info/exclude
 }
 
 export interface PresetRecord {
@@ -86,6 +111,7 @@ export interface PresetRecord {
   name: string;
   description: string | null;
   plugins: string[]; // Shelf plugin IDs
+  skills: string[]; // Shelf skill IDs
   createdAt: string;
   updatedAt: string;
 }
@@ -94,7 +120,10 @@ export interface CustomLibraryDirInfo {
   path: string; // Absolute normalized path
   displayPath: string; // Tilde-shortened when under $HOME
   exists: boolean;
+  hasPluginsDir: boolean;
+  hasSkillsDir: boolean;
   pluginCount: number;
+  skillCount: number;
 }
 
 export interface PersistedState {
@@ -108,8 +137,11 @@ export interface PersistedState {
 export interface EnvPaths {
   libraryDir: string;
   libraryDirDisplay: string; // Tilde-shortened when under $HOME
+  defaultHasPluginsDir: boolean;
+  defaultHasSkillsDir: boolean;
   customLibraryDirs: CustomLibraryDirInfo[];
   globalPluginsDir: string;
+  globalSkillsDir: string;
   dataDir: string;
 }
 
@@ -120,6 +152,8 @@ export interface AppStateSnapshot {
   projectStatuses: Record<string, ProjectStatus>;
   shelfPlugins: PluginSummary[];
   globalPlugins: PluginSummary[];
+  shelfSkills: SkillSummary[];
+  globalSkills: SkillSummary[];
   presets: PresetRecord[];
 }
 
@@ -142,6 +176,8 @@ export interface ApplyPresetResult {
   state: AppStateSnapshot;
   appliedCount: number;
   missingPlugins: string[];
+  appliedSkillsCount: number;
+  missingSkills: string[];
 }
 
 export interface PickFolderResult {
