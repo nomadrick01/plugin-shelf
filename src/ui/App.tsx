@@ -6,6 +6,8 @@ import type {
   PluginLocation,
   PluginSummary,
   PresetRecord,
+  SkillInspection,
+  SkillSummary,
 } from "../shared/types";
 import { useShelfApp } from "./hooks/useShelfApp";
 import { Header } from "./components/Header";
@@ -43,6 +45,7 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorLoading, setInspectorLoading] = useState(false);
   const [inspection, setInspection] = useState<PluginInspection | null>(null);
+  const [skillInspection, setSkillInspection] = useState<SkillInspection | null>(null);
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
 
   // Confirm modal state
@@ -64,10 +67,11 @@ export function App() {
     return state.projectStatuses[activeProject.id] ?? null;
   }, [state, activeProject]);
 
-  const handleInspect = useCallback(
+  const handleInspectPlugin = useCallback(
     async (pluginId: string, location: PluginLocation) => {
-      const key = `${location}:${pluginId}`;
+      const key = `plugin:${location}:${pluginId}`;
       setInspectedKey(key);
+      setSkillInspection(null);
       setInspectorOpen(true);
       setInspectorLoading(true);
       const data = await shelf.inspectPlugin(pluginId, location);
@@ -79,17 +83,33 @@ export function App() {
     [shelf]
   );
 
+  const handleInspectSkill = useCallback(
+    async (skillId: string, location: PluginLocation) => {
+      const key = `skill:${location}:${skillId}`;
+      setInspectedKey(key);
+      setInspection(null);
+      setInspectorOpen(true);
+      setInspectorLoading(true);
+      const data = await shelf.inspectSkill(skillId, location);
+      if (data) {
+        setSkillInspection(data);
+      }
+      setInspectorLoading(false);
+    },
+    [shelf]
+  );
+
   const handleCloseInspector = useCallback(() => {
     setInspectorOpen(false);
     setInspectedKey(null);
   }, []);
 
-  const handleMove = useCallback(
+  const handleMovePlugin = useCallback(
     async (pluginId: string, direction: "to_shelf" | "to_global") => {
       const res = await shelf.movePlugin(pluginId, direction);
       if (res && inspectorOpen && inspection?.plugin.id === pluginId) {
         const nextLoc: PluginLocation = direction === "to_shelf" ? "shelf" : "global";
-        setInspectedKey(`${nextLoc}:${pluginId}`);
+        setInspectedKey(`plugin:${nextLoc}:${pluginId}`);
         const updated = await shelf.inspectPlugin(pluginId, nextLoc);
         if (updated) setInspection(updated);
       }
@@ -97,11 +117,42 @@ export function App() {
     [shelf, inspectorOpen, inspection]
   );
 
-  const handleRequestRemove = useCallback(
+  const handleMoveSkill = useCallback(
+    async (skillId: string, direction: "to_shelf" | "to_global") => {
+      const res = await shelf.moveSkill(skillId, direction);
+      if (res && inspectorOpen && skillInspection?.skill.id === skillId) {
+        const nextLoc: PluginLocation = direction === "to_shelf" ? "shelf" : "global";
+        setInspectedKey(`skill:${nextLoc}:${skillId}`);
+        const updated = await shelf.inspectSkill(skillId, nextLoc);
+        if (updated) setSkillInspection(updated);
+      }
+    },
+    [shelf, inspectorOpen, skillInspection]
+  );
+
+  const handleDisableAll = useCallback(() => {
+    if (!activeProject) return;
+    const tasks: Array<Promise<unknown>> = [];
+    if (activeStatus && !activeStatus.configParseError && activeStatus.enabledPlugins.length > 0) {
+      tasks.push(shelf.setProjectPlugins(activeProject.id, []));
+    }
+    if (
+      activeStatus &&
+      !activeStatus.skillsConfigParseError &&
+      activeStatus.enabledSkills.length > 0
+    ) {
+      tasks.push(shelf.setProjectSkills(activeProject.id, []));
+    }
+    void Promise.all(tasks).then(() => {
+      shelf.pushToast("success", "All shelf plugins and skills disabled");
+    });
+  }, [activeProject, activeStatus, shelf]);
+
+  const handleRequestRemovePlugin = useCallback(
     (plugin: PluginSummary) => {
       if (plugin.isSymlink) {
         void shelf.removeFromShelf(plugin.id, false).then((res) => {
-          if (res && inspectedKey === `shelf:${plugin.id}`) {
+          if (res && inspectedKey === `plugin:shelf:${plugin.id}`) {
             handleCloseInspector();
           }
         });
@@ -114,7 +165,34 @@ export function App() {
         onConfirm: () => {
           setConfirmState(null);
           void shelf.removeFromShelf(plugin.id, true).then((res) => {
-            if (res && inspectedKey === `shelf:${plugin.id}`) {
+            if (res && inspectedKey === `plugin:shelf:${plugin.id}`) {
+              handleCloseInspector();
+            }
+          });
+        },
+      });
+    },
+    [shelf, inspectedKey, handleCloseInspector]
+  );
+
+  const handleRequestRemoveSkill = useCallback(
+    (skill: SkillSummary) => {
+      if (skill.isSymlink) {
+        void shelf.removeSkillFromShelf(skill.id, false).then((res) => {
+          if (res && inspectedKey === `skill:shelf:${skill.id}`) {
+            handleCloseInspector();
+          }
+        });
+        return;
+      }
+      setConfirmState({
+        title: `Delete “${skill.displayName}”?`,
+        description: `This permanently deletes the copied directory inside your shelf library (${skill.path}). This cannot be undone.`,
+        confirmLabel: "Delete copy",
+        onConfirm: () => {
+          setConfirmState(null);
+          void shelf.removeSkillFromShelf(skill.id, true).then((res) => {
+            if (res && inspectedKey === `skill:shelf:${skill.id}`) {
               handleCloseInspector();
             }
           });
@@ -128,7 +206,8 @@ export function App() {
     (preset: PresetRecord) => {
       setConfirmState({
         title: `Delete preset “${preset.name}”?`,
-        description: "Projects already configured with these plugins will remain unchanged.",
+        description:
+          "Projects already configured with these plugins and skills will remain unchanged.",
         confirmLabel: "Delete preset",
         onConfirm: () => {
           setConfirmState(null);
@@ -176,9 +255,13 @@ export function App() {
         activeTab={activeTab}
         onChange={setActiveTab}
         counts={{
-          plugins: state.shelfPlugins.length + state.globalPlugins.length,
+          plugins:
+            state.shelfPlugins.length +
+            state.globalPlugins.length +
+            state.shelfSkills.length +
+            state.globalSkills.length,
           presets: state.presets.length,
-          library: state.shelfPlugins.length,
+          library: state.shelfPlugins.length + state.shelfSkills.length,
         }}
       />
 
@@ -188,8 +271,8 @@ export function App() {
             <div className="ps-banner ps-banner-info" style={{ marginBottom: 12 }}>
               <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
               <span>
-                Standalone preview mode — open inside Antigravity to manage live plugins and
-                projects.
+                Standalone preview mode — open inside Antigravity to manage live plugins, skills,
+                and projects.
               </span>
             </div>
           )}
@@ -208,6 +291,8 @@ export function App() {
                   activeStatus={activeStatus}
                   shelfPlugins={state.shelfPlugins}
                   globalPlugins={state.globalPlugins}
+                  shelfSkills={state.shelfSkills}
+                  globalSkills={state.globalSkills}
                   inspectedKey={inspectedKey}
                   onAddProject={(path) => shelf.addProject(path)}
                   onPickFolder={(prompt) => shelf.pickFolder(prompt)}
@@ -216,18 +301,17 @@ export function App() {
                       void shelf.togglePlugin(activeProject.id, pluginId, enabled);
                     }
                   }}
-                  onDisableAll={() => {
+                  onToggleSkill={(skillId, enabled) => {
                     if (activeProject) {
-                      void shelf.setProjectPlugins(
-                        activeProject.id,
-                        [],
-                        "All shelf plugins disabled"
-                      );
+                      void shelf.toggleSkill(activeProject.id, skillId, enabled);
                     }
                   }}
+                  onDisableAll={handleDisableAll}
                   onSaveAsPreset={handleSaveAsPreset}
-                  onInspect={(id, loc) => void handleInspect(id, loc)}
-                  onMovePlugin={(id, dir) => void handleMove(id, dir)}
+                  onInspectPlugin={(id, loc) => void handleInspectPlugin(id, loc)}
+                  onInspectSkill={(id, loc) => void handleInspectSkill(id, loc)}
+                  onMovePlugin={(id, dir) => void handleMovePlugin(id, dir)}
+                  onMoveSkill={(id, dir) => void handleMoveSkill(id, dir)}
                   onGoToLibrary={() => setActiveTab("library")}
                 />
               )}
@@ -236,8 +320,10 @@ export function App() {
                 <PresetsView
                   presets={state.presets}
                   shelfPlugins={state.shelfPlugins}
+                  shelfSkills={state.shelfSkills}
                   activeProject={activeProject}
                   enabledPluginIds={activeStatus?.enabledPlugins ?? []}
+                  enabledSkillIds={activeStatus?.enabledSkills ?? []}
                   openCreateWithCurrent={openCreatePresetWithCurrent}
                   onConsumeOpenCreate={() => setOpenCreatePresetWithCurrent(false)}
                   onSavePreset={(payload) => shelf.savePreset(payload)}
@@ -254,13 +340,17 @@ export function App() {
                 <LibraryView
                   env={state.env}
                   shelfPlugins={state.shelfPlugins}
+                  shelfSkills={state.shelfSkills}
                   onAddLibraryDir={(folderPath) => shelf.addLibraryDir(folderPath)}
                   onRemoveLibraryDir={(folderPath) => shelf.removeLibraryDir(folderPath)}
                   onScanFolder={(folderPath) => shelf.scanFolder(folderPath)}
                   onImportPlugin={(sourcePath, mode) => shelf.importPlugin(sourcePath, mode)}
-                  onInspect={(id, loc) => void handleInspect(id, loc)}
-                  onMoveToGlobal={(id) => void handleMove(id, "to_global")}
-                  onRequestRemove={handleRequestRemove}
+                  onInspectPlugin={(id, loc) => void handleInspectPlugin(id, loc)}
+                  onInspectSkill={(id, loc) => void handleInspectSkill(id, loc)}
+                  onMovePluginToGlobal={(id) => void handleMovePlugin(id, "to_global")}
+                  onMoveSkillToGlobal={(id) => void handleMoveSkill(id, "to_global")}
+                  onRequestRemovePlugin={handleRequestRemovePlugin}
+                  onRequestRemoveSkill={handleRequestRemoveSkill}
                 />
               )}
             </motion.div>
@@ -272,8 +362,10 @@ export function App() {
           isWide={isWide}
           loading={inspectorLoading}
           inspection={inspection}
+          skillInspection={skillInspection}
           onClose={handleCloseInspector}
-          onMove={(id, dir) => void handleMove(id, dir)}
+          onMovePlugin={(id, dir) => void handleMovePlugin(id, dir)}
+          onMoveSkill={(id, dir) => void handleMoveSkill(id, dir)}
         />
       </div>
 

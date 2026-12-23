@@ -12,24 +12,36 @@ import {
   Webhook,
   X,
 } from "lucide-react";
-import type { PluginInspection } from "../../shared/types";
+import type { PluginInspection, SkillInspection } from "../../shared/types";
 
 interface InspectorDrawerProps {
   open: boolean;
   isWide: boolean;
   loading: boolean;
   inspection: PluginInspection | null;
+  skillInspection: SkillInspection | null;
   onClose: () => void;
-  onMove: (pluginId: string, direction: "to_shelf" | "to_global") => void;
+  onMovePlugin: (pluginId: string, direction: "to_shelf" | "to_global") => void;
+  onMoveSkill: (skillId: string, direction: "to_shelf" | "to_global") => void;
 }
 
 function InspectorContent({
   loading,
   inspection,
+  skillInspection,
   onClose,
-  onMove,
+  onMovePlugin,
+  onMoveSkill,
 }: Omit<InspectorDrawerProps, "open" | "isWide">) {
   const plugin = inspection?.plugin;
+  const skill = skillInspection?.skill;
+  const title = plugin ? plugin.displayName : skill ? skill.displayName : "Loading...";
+  const location = plugin ? plugin.location : skill ? skill.location : null;
+  const subtitle = plugin
+    ? `${plugin.id}${plugin.version ? ` · v${plugin.version}` : ""}`
+    : skill
+      ? `${skill.id} · skill`
+      : null;
 
   return (
     <>
@@ -47,22 +59,21 @@ function InspectorContent({
                 whiteSpace: "nowrap",
               }}
             >
-              {plugin ? plugin.displayName : "Loading..."}
+              {title}
             </h2>
-            {plugin && (
+            {location && (
               <span
                 className={
-                  plugin.location === "global" ? "ps-badge ps-badge-info" : "ps-badge"
+                  location === "global" ? "ps-badge ps-badge-info" : "ps-badge"
                 }
               >
-                {plugin.location === "global" ? "Global" : "Shelf"}
+                {location === "global" ? "Global" : "Shelf"}
               </span>
             )}
           </div>
-          {plugin && (
+          {subtitle && (
             <div className="ps-card-version" style={{ marginTop: 2 }}>
-              {plugin.id}
-              {plugin.version ? ` · v${plugin.version}` : ""}
+              {subtitle}
             </div>
           )}
         </div>
@@ -78,12 +89,13 @@ function InspectorContent({
       </div>
 
       <div className="ps-inspector-body">
-        {loading && !inspection && (
+        {loading && !inspection && !skillInspection && (
           <div style={{ color: "var(--ps-text-secondary)", fontSize: 12.5 }}>
-            Inspecting plugin contents…
+            Inspecting contents…
           </div>
         )}
 
+        {/* Plugin Inspection */}
         {inspection && plugin && (
           <>
             {plugin.description && (
@@ -98,7 +110,10 @@ function InspectorContent({
                 {plugin.path}
               </div>
               {plugin.isSymlink && (
-                <div className="ps-row" style={{ gap: 5, color: "var(--ps-text-secondary)", fontSize: 11.5 }}>
+                <div
+                  className="ps-row"
+                  style={{ gap: 5, color: "var(--ps-text-secondary)", fontSize: 11.5 }}
+                >
                   <Link2 size={12} />
                   <span className="ps-mono">{plugin.symlinkTarget ?? "unknown target"}</span>
                 </div>
@@ -113,7 +128,7 @@ function InspectorContent({
                   className="ps-btn ps-btn-sm"
                   style={{ alignSelf: "flex-start", marginTop: 4 }}
                   onClick={() =>
-                    onMove(
+                    onMovePlugin(
                       plugin.id,
                       plugin.location === "global" ? "to_shelf" : "to_global"
                     )
@@ -140,11 +155,11 @@ function InspectorContent({
               {inspection.skills.length === 0 ? (
                 <span style={{ fontSize: 12, color: "var(--ps-text-tertiary)" }}>None</span>
               ) : (
-                inspection.skills.map((skill) => (
-                  <div key={skill.path} className="ps-inspector-item">
-                    <span className="ps-inspector-item-name">{skill.name}</span>
-                    {skill.description && (
-                      <span className="ps-inspector-item-desc">{skill.description}</span>
+                inspection.skills.map((s) => (
+                  <div key={s.path} className="ps-inspector-item">
+                    <span className="ps-inspector-item-name">{s.name}</span>
+                    {s.description && (
+                      <span className="ps-inspector-item-desc">{s.description}</span>
                     )}
                   </div>
                 ))
@@ -227,12 +242,84 @@ function InspectorContent({
                     {srv.envKeys && srv.envKeys.length > 0 && (
                       <div className="ps-chips" style={{ marginTop: 4 }}>
                         {srv.envKeys.map((k) => (
-                          <span key={k} className="ps-chip ps-mono" title="Env var key (value redacted)">
+                          <span
+                            key={k}
+                            className="ps-chip ps-mono"
+                            title="Env var key (value redacted)"
+                          >
                             {k}
                           </span>
                         ))}
                       </div>
                     )}
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Skill Inspection */}
+        {skillInspection && skill && (
+          <>
+            {skill.description && (
+              <div className="ps-inspector-section">
+                <span className="ps-section-label">
+                  <Sparkles size={12} /> Description (SKILL.md)
+                </span>
+                <p style={{ margin: 0, fontSize: 12.5, color: "var(--ps-text-secondary)" }}>
+                  {skill.description}
+                </p>
+              </div>
+            )}
+
+            <div className="ps-panel" style={{ gap: 6 }}>
+              <span className="ps-section-label">Location</span>
+              <div className="ps-mono" style={{ color: "var(--ps-text-primary)" }}>
+                {skill.path}
+              </div>
+              {skill.isSymlink && (
+                <div
+                  className="ps-row"
+                  style={{ gap: 5, color: "var(--ps-text-secondary)", fontSize: 11.5 }}
+                >
+                  <Link2 size={12} />
+                  <span className="ps-mono">{skill.symlinkTarget ?? "unknown target"}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                className="ps-btn ps-btn-sm"
+                style={{ alignSelf: "flex-start", marginTop: 4 }}
+                onClick={() =>
+                  onMoveSkill(
+                    skill.id,
+                    skill.location === "global" ? "to_shelf" : "to_global"
+                  )
+                }
+              >
+                {skill.location === "global" ? (
+                  <>
+                    <ArrowDownToLine size={13} /> Move to Shelf
+                  </>
+                ) : (
+                  <>
+                    <ArrowUpFromLine size={13} /> Move to Global
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="ps-inspector-section">
+              <span className="ps-section-label">
+                <FileText size={12} /> Bundled Files ({skillInspection.files.length})
+              </span>
+              {skillInspection.files.length === 0 ? (
+                <span style={{ fontSize: 12, color: "var(--ps-text-tertiary)" }}>None</span>
+              ) : (
+                skillInspection.files.map((relPath) => (
+                  <div key={relPath} className="ps-inspector-item">
+                    <span className="ps-inspector-item-name ps-mono">{relPath}</span>
                   </div>
                 ))
               )}
@@ -249,8 +336,10 @@ export function InspectorDrawer({
   isWide,
   loading,
   inspection,
+  skillInspection,
   onClose,
-  onMove,
+  onMovePlugin,
+  onMoveSkill,
 }: InspectorDrawerProps) {
   useEffect(() => {
     if (!open) return;
@@ -267,7 +356,7 @@ export function InspectorDrawer({
         {open && (
           <motion.aside
             className="ps-inspector-docked"
-            aria-label="Plugin inspector"
+            aria-label="Inspector"
             initial={{ opacity: 0, x: 16 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 16 }}
@@ -276,8 +365,10 @@ export function InspectorDrawer({
             <InspectorContent
               loading={loading}
               inspection={inspection}
+              skillInspection={skillInspection}
               onClose={onClose}
-              onMove={onMove}
+              onMovePlugin={onMovePlugin}
+              onMoveSkill={onMoveSkill}
             />
           </motion.aside>
         )}
@@ -299,7 +390,7 @@ export function InspectorDrawer({
           />
           <motion.aside
             className="ps-inspector-overlay"
-            aria-label="Plugin inspector"
+            aria-label="Inspector"
             role="dialog"
             aria-modal="true"
             initial={{ x: "100%" }}
@@ -310,8 +401,10 @@ export function InspectorDrawer({
             <InspectorContent
               loading={loading}
               inspection={inspection}
+              skillInspection={skillInspection}
               onClose={onClose}
-              onMove={onMove}
+              onMovePlugin={onMovePlugin}
+              onMoveSkill={onMoveSkill}
             />
           </motion.aside>
         </>

@@ -13,7 +13,7 @@ interface TabBarProps {
 }
 
 const TABS: Array<{ id: ShelfTab; label: string }> = [
-  { id: "plugins", label: "Plugins" },
+  { id: "plugins", label: "Plugins & Skills" },
   { id: "presets", label: "Presets" },
   { id: "library", label: "Library" },
 ];

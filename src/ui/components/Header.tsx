@@ -104,7 +104,9 @@ export function Header({
     }
   };
 
-  const activeCount = activeStatus?.enabledPlugins.length ?? 0;
+  const activeCount =
+    (activeStatus?.enabledPlugins.length ?? 0) +
+    (activeStatus?.enabledSkills.length ?? 0);
 
   return (
     <header className="ps-header">
@@ -153,7 +155,9 @@ export function Header({
                   {projects.map((proj) => {
                     const isActive = proj.id === activeProject?.id;
                     const status = projectStatuses[proj.id];
-                    const count = status?.enabledPlugins.length ?? 0;
+                    const count =
+                      (status?.enabledPlugins.length ?? 0) +
+                      (status?.enabledSkills.length ?? 0);
                     return (
                       <div
                         key={proj.id}
@@ -212,6 +216,14 @@ export function Header({
                         </span>
                       </div>
                     )}
+                    {activeStatus.skillsConfigParseError && (
+                      <div className="ps-banner ps-banner-danger">
+                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span>
+                          Invalid JSON in <code>.agents/skills.json</code>. Writes are blocked.
+                        </span>
+                      </div>
+                    )}
                     <label
                       className="ps-check-item"
                       title={
@@ -227,7 +239,7 @@ export function Header({
                         disabled={!activeStatus.isGitRepo}
                         onChange={(e) => onToggleGitExclude(activeProject.id, e.target.checked)}
                       />
-                      <span>Hide .agents/plugins.json from git</span>
+                      <span>Hide .agents/&#123;plugins,skills&#125;.json from git</span>
                     </label>
                   </div>
                 </>

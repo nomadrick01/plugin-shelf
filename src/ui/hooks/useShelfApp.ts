@@ -11,6 +11,7 @@ import type {
   PluginInspection,
   PluginLocation,
   ScanFolderResult,
+  SkillInspection,
 } from "../../shared/types";
 
 export interface ToastMessage {
@@ -63,8 +64,11 @@ const EMPTY_DEV_STATE: AppStateSnapshot = {
   env: {
     libraryDir: "~/.gemini/plugin-shelf/library",
     libraryDirDisplay: "~/.gemini/plugin-shelf/library",
+    defaultHasPluginsDir: false,
+    defaultHasSkillsDir: false,
     customLibraryDirs: [],
     globalPluginsDir: "~/.gemini/config/plugins",
+    globalSkillsDir: "~/.gemini/config/skills",
     dataDir: "~/.gemini/plugin-shelf",
   },
   activeProjectId: null,
@@ -72,6 +76,8 @@ const EMPTY_DEV_STATE: AppStateSnapshot = {
   projectStatuses: {},
   shelfPlugins: [],
   globalPlugins: [],
+  shelfSkills: [],
+  globalSkills: [],
   presets: [],
 };
 
@@ -269,6 +275,55 @@ export function useShelfApp() {
     [mutateWithState]
   );
 
+  const toggleSkill = useCallback(
+    async (projectId: string, skillId: string, enabled: boolean) => {
+      // Optimistic update
+      const prevSnapshot = state;
+      setState((curr) => {
+        if (!curr) return curr;
+        const status = curr.projectStatuses[projectId];
+        if (!status) return curr;
+        const nextSet = new Set(status.enabledSkills);
+        if (enabled) nextSet.add(skillId);
+        else nextSet.delete(skillId);
+        return {
+          ...curr,
+          projectStatuses: {
+            ...curr.projectStatuses,
+            [projectId]: {
+              ...status,
+              enabledSkills: Array.from(nextSet).sort(),
+            },
+          },
+        };
+      });
+
+      try {
+        const next = await callTool<AppStateSnapshot>("shelf_toggle_skill", {
+          projectId,
+          skillId,
+          enabled,
+        });
+        if (isAppStateSnapshot(next)) setState(next);
+      } catch (err) {
+        if (prevSnapshot) setState(prevSnapshot);
+        pushToast("error", err instanceof Error ? err.message : "Failed to toggle skill");
+      }
+    },
+    [callTool, pushToast, state]
+  );
+
+  const setProjectSkills = useCallback(
+    async (projectId: string, skillIds: string[], successMsg?: string) => {
+      return mutateWithState(
+        "shelf_set_project_skills",
+        { projectId, skillIds },
+        successMsg
+      );
+    },
+    [mutateWithState]
+  );
+
   const addProject = useCallback(
     async (path: string, name?: string) => {
       const trimmed = path.trim();
@@ -306,7 +361,13 @@ export function useShelfApp() {
   );
 
   const savePreset = useCallback(
-    async (payload: { id?: string; name: string; description?: string; plugins: string[] }) => {
+    async (payload: {
+      id?: string;
+      name: string;
+      description?: string;
+      plugins: string[];
+      skills: string[];
+    }) => {
       return mutateWithState(
         "shelf_save_preset",
         payload,
@@ -334,11 +395,16 @@ export function useShelfApp() {
         if (res && isAppStateSnapshot(res.state)) {
           setState(res.state);
         }
+        const appliedPlugins = res?.appliedCount ?? 0;
+        const appliedSkills = res?.appliedSkillsCount ?? 0;
+        const missingCount =
+          (res?.missingPlugins?.length ?? 0) + (res?.missingSkills?.length ?? 0);
         const missingNote =
-          res?.missingPlugins?.length > 0
-            ? ` (${res.missingPlugins.length} missing from shelf skipped)`
-            : "";
-        pushToast("success", `Applied ${res?.appliedCount ?? 0} plugin(s)${missingNote}`);
+          missingCount > 0 ? ` (${missingCount} missing from shelf skipped)` : "";
+        pushToast(
+          "success",
+          `Applied ${appliedPlugins} plugin(s), ${appliedSkills} skill(s)${missingNote}`
+        );
         return res;
       } catch (err) {
         pushToast("error", err instanceof Error ? err.message : "Failed to apply preset");
@@ -363,11 +429,35 @@ export function useShelfApp() {
     [callTool, pushToast]
   );
 
+  const inspectSkill = useCallback(
+    async (skillId: string, location: PluginLocation): Promise<SkillInspection | null> => {
+      try {
+        return await callTool<SkillInspection>("shelf_inspect_skill", {
+          skillId,
+          location,
+        });
+      } catch (err) {
+        pushToast("error", err instanceof Error ? err.message : "Failed to inspect skill");
+        return null;
+      }
+    },
+    [callTool, pushToast]
+  );
+
   const movePlugin = useCallback(
     async (pluginId: string, direction: "to_shelf" | "to_global") => {
       const msg =
         direction === "to_shelf" ? `Moved ${pluginId} to Shelf` : `Moved ${pluginId} to Global`;
       return mutateWithState("shelf_move_plugin", { pluginId, direction }, msg);
+    },
+    [mutateWithState]
+  );
+
+  const moveSkill = useCallback(
+    async (skillId: string, direction: "to_shelf" | "to_global") => {
+      const msg =
+        direction === "to_shelf" ? `Moved ${skillId} to Shelf` : `Moved ${skillId} to Global`;
+      return mutateWithState("shelf_move_skill", { skillId, direction }, msg);
     },
     [mutateWithState]
   );
@@ -408,17 +498,38 @@ export function useShelfApp() {
     [mutateWithState]
   );
 
-  const addLibraryDir = useCallback(
-    async (folderPath: string) => {
-      const trimmed = folderPath.trim();
-      if (!trimmed) return null;
+  const removeSkillFromShelf = useCallback(
+    async (skillId: string, confirmDeleteDirectory = false) => {
       return mutateWithState(
-        "shelf_add_library_dir",
-        { path: trimmed },
-        "Added library folder"
+        "shelf_remove_skill_from_shelf",
+        { skillId, confirmDeleteDirectory },
+        `Removed ${skillId} from shelf`
       );
     },
     [mutateWithState]
+  );
+
+  const addLibraryDir = useCallback(
+    async (folderPath: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const trimmed = folderPath.trim();
+      if (!trimmed) {
+        return { ok: false, error: "Please enter a folder path." };
+      }
+      try {
+        const next = await callTool<AppStateSnapshot>("shelf_add_library_dir", {
+          path: trimmed,
+        });
+        if (isAppStateSnapshot(next)) {
+          setState(next);
+        }
+        pushToast("success", "Added library folder");
+        return { ok: true };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to add library folder";
+        return { ok: false, error: message };
+      }
+    },
+    [callTool, pushToast]
   );
 
   const removeLibraryDir = useCallback(
@@ -462,6 +573,8 @@ export function useShelfApp() {
     refreshState,
     togglePlugin,
     setProjectPlugins,
+    toggleSkill,
+    setProjectSkills,
     addProject,
     selectProject,
     removeProject,
@@ -470,10 +583,13 @@ export function useShelfApp() {
     deletePreset,
     applyPreset,
     inspectPlugin,
+    inspectSkill,
     movePlugin,
+    moveSkill,
     scanFolder,
     importPlugin,
     removeFromShelf,
+    removeSkillFromShelf,
     addLibraryDir,
     removeLibraryDir,
     pickFolder,
