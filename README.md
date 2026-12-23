@@ -1,50 +1,131 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="84" height="84" alt="Plugin Shelf logo" />
+
 # Plugin Shelf
 
-**Plugin Shelf** is an Antigravity MCP App plugin that lets you toggle Antigravity plugins per project using a dedicated shelf library and native `.agents/plugins.json` files.
+**Switch Antigravity plugins per project — right inside your side panel.**
 
-## Features
+Lightweight, local-first, and built as a native Antigravity MCP App. No separate desktop app, no background daemon, no external CDN requests.
 
-- **Per-project plugin toggles** — writes `<project>/.agents/plugins.json` using Antigravity's native `entries` + `include_only` schema while preserving unrelated `entries` and `inherits`. Deletes the file only if it becomes completely empty.
-- **Global plugin visibility** — inspects plugins in `~/.gemini/config/plugins/` with safe **Move to Shelf** and **Move to Global** actions. Never reads or modifies `~/.gemini/config/config.json`.
-- **Named presets** — save, edit, delete, and apply reusable plugin sets (e.g., `Dev`, `Content`) in `replace` or `merge` mode.
-- **Built-in plugin inspector** — inspect a plugin's manifest, skills, agents, rules, hooks, and MCP servers with automatic secret redaction (env key names only, never values).
-- **Shelf library manager** — scan local folders for `plugin.json`, import plugins via symlink or copy, and remove entries safely (unlinking symlinks without touching target repositories).
-- **Git-friendly defaults** — leaves `.agents/plugins.json` untouched in git; optional per-project toggle updates `<project>/.git/info/exclude` without modifying `.gitignore`.
+![Antigravity](https://img.shields.io/badge/Antigravity-MCP_App-2563eb?style=flat-square)
+![Node](https://img.shields.io/badge/Node.js-20%2B-16a34a?style=flat-square)
+![License](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square)
 
-## Install (Symlink into Antigravity)
+<br />
+
+<img src="assets/demo.gif" width="800" alt="Plugin Shelf demo showing per-project toggles, plugin inspector, presets, and custom library folders" />
+
+</div>
+
+---
+
+## Why Plugin Shelf?
+
+Antigravity's built-in plugin toggles are global: turning on a video or content plugin activates it in every workspace. **Plugin Shelf** gives you a clean, responsive panel inside Antigravity so each project loads only the plugins it actually needs.
+
+- **Native & lightweight** — Runs as a single-file MCP App UI inside Antigravity's side pane. No Electron wrapper, no extra window, no external programs.
+- **True per-project isolation** — Writes each project's native `.agents/plugins.json` (`entries` + `include_only`) while preserving any unrelated entries and `inherits`.
+- **Automatic theme sync** — Adapts live between Antigravity's light and dark themes with zero manual configuration.
+- **Custom library folders** — Add any local plugin folder alongside the default shelf directory; plugins inside are discovered automatically and grouped cleanly in `.agents/plugins.json`.
+- **Native folder picker** — Type a path, paste it, or click the browse button to pick a project folder with your OS file dialog.
+- **Reusable presets** — Save, edit, and apply named plugin sets (e.g., *Creator Studio*, *Web App*) across projects in one click.
+- **Built-in inspector** — Inspect each plugin's manifest, skills, agents, rules, hooks, and MCP servers with automatic secret redaction (env key names only, never values).
+- **Safe by design** — Never reads or modifies `~/.gemini/config/config.json`. Atomic writes, symlink-safe removal, self-protection, and optional `.git/info/exclude` toggling.
+
+---
+
+## Quick Start
 
 ```bash
+git clone https://github.com/eliozh/plugin-shelf.git
+cd plugin-shelf
 npm install
 npm run build
-ln -s /Users/elio/Workspace/plugin-shelf ~/.gemini/config/plugins/plugin-shelf
+ln -s "$(pwd)" ~/.gemini/config/plugins/plugin-shelf
 ```
 
-Reload Antigravity, then run **Open Plugin Shelf** from the plugin entrypoint or suggested prompts.
+Restart or refresh Antigravity, then open the side pane **`+`** menu and choose **Plugin Shelf**.
 
-## Environment Variable Overrides
+> **Tip:** To keep `.agents/plugins.json` untracked in a repository without touching its `.gitignore`, open the project menu in Plugin Shelf and toggle **Hide `.agents/plugins.json` from git** (updates `.git/info/exclude`).
 
-| Variable | Purpose | Default |
+---
+
+## How It Works
+
+1. **Keep global plugins minimal** — Plugins you want to switch per project live in your shelf library (`~/.gemini/plugin-shelf/library` by default) or any custom library folder you add in the **Library** tab.
+2. **Add a project** — Use the header dropdown to paste a path or browse with the native folder dialog.
+3. **Toggle plugins or apply a preset** — Plugin Shelf atomically updates `<project>/.agents/plugins.json`:
+
+```json
+{
+  "entries": [
+    {
+      "path": "~/.gemini/plugin-shelf/library",
+      "include_only": ["cheat-on-content", "hyperframes"]
+    },
+    {
+      "path": "~/Workspace/my-plugins",
+      "include_only": ["book-to-skill"]
+    }
+  ]
+}
+```
+
+When all shelf plugins are turned off for a project and no other entries or `inherits` exist, `.agents/plugins.json` is removed cleanly.
+
+---
+
+## Configuration
+
+All paths can be overridden with environment variables:
+
+| Variable | Description | Default |
 | --- | --- | --- |
-| `PLUGIN_SHELF_DATA_DIR` | Overrides `--data-dir` for `state.json` storage | `~/.gemini/plugin-shelf` |
-| `PLUGIN_SHELF_LIBRARY_DIR` | Overrides shelf library directory | `~/.gemini/plugin-shelf/library` |
-| `PLUGIN_SHELF_GLOBAL_DIR` | Overrides global plugins directory | `~/.gemini/config/plugins` |
-| `PLUGIN_SHELF_APP_HTML` | Overrides path to `dist/ui/index.html` for UI iteration | `${PLUGIN_ROOT}/dist/ui/index.html` |
+| `PLUGIN_SHELF_DATA_DIR` | Directory for `state.json` | `~/.gemini/plugin-shelf` |
+| `PLUGIN_SHELF_LIBRARY_DIR` | Default shelf library directory | `~/.gemini/plugin-shelf/library` |
+| `PLUGIN_SHELF_GLOBAL_DIR` | Global Antigravity plugins directory | `~/.gemini/config/plugins` |
+| `PLUGIN_SHELF_APP_HTML` | Path to `dist/ui/index.html` for UI iteration | `${PLUGIN_ROOT}/dist/ui/index.html` |
+
+---
 
 ## Development
 
 ```bash
-npm run typecheck    # Type-check UI + shared and server + shared
-npm run build:ui     # Build single-file UI bundle -> dist/ui/index.html
-npm run build:server # Compile Node MCP server -> dist/
+npm run typecheck    # Type-check UI, shared types, and server
+npm run build:ui     # Bundle single-file UI -> dist/ui/index.html
+npm run build:server # Compile MCP server -> dist/
 npm run build        # Build both UI and server
-npm test             # Run Vitest unit tests
+npm test             # Run unit tests (Vitest)
 ```
 
-## Safety Guarantees
+### Project Layout
 
-- Zero access to `~/.gemini/config/config.json`.
-- Atomic temp-file + rename writes for `state.json`, `.agents/plugins.json`, and `.git/info/exclude`.
-- Self-protection prevents moving or removing `plugin-shelf` itself.
-- Strict plugin ID validation prevents path traversal.
-- Conflict checks use `lstat` (including broken symlinks) and never overwrite existing destinations.
-- Cross-device move fallback (`EXDEV`) handles symlinks and directories safely.
+```text
+plugin-shelf/
+├── plugin.json         # Antigravity plugin manifest
+├── mcp_config.json     # MCP server registration
+├── assets/             # Logo and README demo GIF
+├── src/
+│   ├── shared/         # Shared TypeScript contracts
+│   ├── server/         # MCP server, scanner, inspector, mover, folder picker
+│   └── ui/             # Single-file React side panel (host-themed, animated)
+└── tests/              # Unit tests for storage, scanning, moving, and inspection
+```
+
+---
+
+## Safety Notes
+
+- Never accesses `~/.gemini/config/config.json`.
+- Uses atomic temp-file + rename writes for `state.json`, `.agents/plugins.json`, and `.git/info/exclude`.
+- Refuses to overwrite malformed `.agents/plugins.json` files.
+- Protects `plugin-shelf` from moving or removing itself.
+- Unlinks symlinks without deleting target repositories, and checks conflicts with `lstat` (including broken symlinks).
+- Redacts MCP server environment variable values in the inspector (key names only).
+
+---
+
+## License
+
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`).
