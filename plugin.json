@@ -1,0 +1,11 @@
+{
+  "name": "plugin-shelf",
+  "displayName": "Plugin Shelf",
+  "version": "0.1.0",
+  "description": "Switch Antigravity plugins per project with reusable presets, a dedicated shelf library, and a built-in plugin inspector.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Plugin Shelf to manage plugins for this project",
+    "Switch my project plugins using Plugin Shelf"
+  ]
+}
