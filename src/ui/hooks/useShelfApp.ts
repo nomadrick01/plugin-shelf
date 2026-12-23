@@ -7,6 +7,7 @@ import {
 import type {
   ApplyPresetResult,
   AppStateSnapshot,
+  PickFolderResult,
   PluginInspection,
   PluginLocation,
   ScanFolderResult,
@@ -431,6 +432,25 @@ export function useShelfApp() {
     [mutateWithState]
   );
 
+  const pickFolder = useCallback(
+    async (prompt?: string): Promise<string | null> => {
+      try {
+        const res = await callTool<PickFolderResult>(
+          "shelf_pick_folder",
+          prompt ? { prompt } : {}
+        );
+        if (!res || res.cancelled || !res.path) {
+          return null;
+        }
+        return res.path;
+      } catch (err) {
+        pushToast("error", err instanceof Error ? err.message : "Failed to open folder picker");
+        return null;
+      }
+    },
+    [callTool, pushToast]
+  );
+
   return {
     state,
     isStandalone,
@@ -456,5 +476,6 @@ export function useShelfApp() {
     removeFromShelf,
     addLibraryDir,
     removeLibraryDir,
+    pickFolder,
   };
 }

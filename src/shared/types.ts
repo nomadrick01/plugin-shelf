@@ -143,3 +143,8 @@ export interface ApplyPresetResult {
   appliedCount: number;
   missingPlugins: string[];
 }
+
+export interface PickFolderResult {
+  cancelled: boolean;
+  path: string | null;
+}

@@ -5,6 +5,8 @@ import {
   Check,
   ChevronDown,
   Folder,
+  FolderOpen,
+  FolderPlus,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -18,6 +20,8 @@ interface HeaderProps {
   isRefreshing: boolean;
   onRefresh: () => void;
   onSelectProject: (projectId: string) => void;
+  onAddProject: (path: string, name?: string) => Promise<unknown>;
+  onPickFolder: (prompt?: string) => Promise<string | null>;
   onRemoveProject: (projectId: string) => void;
   onToggleGitExclude: (projectId: string, exclude: boolean) => void;
 }
@@ -34,10 +38,16 @@ export function Header({
   isRefreshing,
   onRefresh,
   onSelectProject,
+  onAddProject,
+  onPickFolder,
   onRemoveProject,
   onToggleGitExclude,
 }: HeaderProps) {
   const [open, setOpen] = useState(false);
+  const [newPath, setNewPath] = useState("");
+  const [newName, setNewName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [picking, setPicking] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -65,6 +75,35 @@ export function Header({
     };
   }, [open]);
 
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPath.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await onAddProject(newPath, newName);
+      if (res) {
+        setNewPath("");
+        setNewName("");
+        setOpen(false);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleBrowse = async () => {
+    if (picking) return;
+    setPicking(true);
+    try {
+      const selected = await onPickFolder("Select a project folder");
+      if (selected) {
+        setNewPath(selected);
+      }
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const activeCount = activeStatus?.enabledPlugins.length ?? 0;
 
   return (
@@ -77,7 +116,7 @@ export function Header({
           aria-expanded={open}
           aria-haspopup="listbox"
           onClick={() => setOpen((v) => !v)}
-          title={activeProject ? activeProject.path : "Select a project"}
+          title={activeProject ? activeProject.path : "Select or add a project"}
         >
           <Folder size={14} style={{ flexShrink: 0, color: "var(--ps-text-secondary)" }} />
           <span className="ps-project-name">
@@ -160,15 +199,6 @@ export function Header({
                 </div>
               )}
 
-              {projects.length === 0 && (
-                <div className="ps-popover-section">
-                  <span style={{ fontSize: 12.5, color: "var(--ps-text-secondary)" }}>
-                    No projects detected yet. Open Plugin Shelf inside a project conversation to
-                    select it automatically.
-                  </span>
-                </div>
-              )}
-
               {activeProject && activeStatus && (
                 <>
                   {projects.length > 0 && <div className="ps-popover-divider" />}
@@ -202,6 +232,48 @@ export function Header({
                   </div>
                 </>
               )}
+
+              <div className="ps-popover-divider" />
+              <form className="ps-popover-section" onSubmit={handleAdd}>
+                <span className="ps-section-label">
+                  <FolderPlus size={12} /> Add project
+                </span>
+                <div className="ps-row" style={{ flexWrap: "nowrap" }}>
+                  <input
+                    type="text"
+                    className="ps-input ps-input-mono"
+                    placeholder="~/Workspace/my-project"
+                    value={newPath}
+                    onChange={(e) => setNewPath(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="ps-icon-btn ps-icon-btn-bordered"
+                    title="Browse for a project folder"
+                    aria-label="Browse for a project folder"
+                    disabled={picking}
+                    onClick={() => void handleBrowse()}
+                  >
+                    <FolderOpen size={14} />
+                  </button>
+                </div>
+                <div className="ps-row" style={{ flexWrap: "nowrap" }}>
+                  <input
+                    type="text"
+                    className="ps-input"
+                    placeholder="Optional label"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="ps-btn ps-btn-primary"
+                    disabled={!newPath.trim() || submitting}
+                  >
+                    Add
+                  </button>
+                </div>
+              </form>
             </motion.div>
           )}
         </AnimatePresence>

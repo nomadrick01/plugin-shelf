@@ -164,6 +164,8 @@ export function App() {
         isRefreshing={shelf.isRefreshing}
         onRefresh={() => void shelf.refreshState()}
         onSelectProject={(id) => void shelf.selectProject(id)}
+        onAddProject={(path, name) => shelf.addProject(path, name)}
+        onPickFolder={(prompt) => shelf.pickFolder(prompt)}
         onRemoveProject={(id) => void shelf.removeProject(id)}
         onToggleGitExclude={(projectId, exclude) =>
           void shelf.toggleGitExclude(projectId, exclude)
@@ -207,6 +209,8 @@ export function App() {
                   shelfPlugins={state.shelfPlugins}
                   globalPlugins={state.globalPlugins}
                   inspectedKey={inspectedKey}
+                  onAddProject={(path) => shelf.addProject(path)}
+                  onPickFolder={(prompt) => shelf.pickFolder(prompt)}
                   onTogglePlugin={(pluginId, enabled) => {
                     if (activeProject) {
                       void shelf.togglePlugin(activeProject.id, pluginId, enabled);
