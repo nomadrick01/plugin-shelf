@@ -164,7 +164,6 @@ export function App() {
         isRefreshing={shelf.isRefreshing}
         onRefresh={() => void shelf.refreshState()}
         onSelectProject={(id) => void shelf.selectProject(id)}
-        onAddProject={(path, name) => shelf.addProject(path, name)}
         onRemoveProject={(id) => void shelf.removeProject(id)}
         onToggleGitExclude={(projectId, exclude) =>
           void shelf.toggleGitExclude(projectId, exclude)
@@ -208,7 +207,6 @@ export function App() {
                   shelfPlugins={state.shelfPlugins}
                   globalPlugins={state.globalPlugins}
                   inspectedKey={inspectedKey}
-                  onAddProject={(path) => shelf.addProject(path)}
                   onTogglePlugin={(pluginId, enabled) => {
                     if (activeProject) {
                       void shelf.togglePlugin(activeProject.id, pluginId, enabled);
@@ -252,6 +250,8 @@ export function App() {
                 <LibraryView
                   env={state.env}
                   shelfPlugins={state.shelfPlugins}
+                  onAddLibraryDir={(folderPath) => shelf.addLibraryDir(folderPath)}
+                  onRemoveLibraryDir={(folderPath) => shelf.removeLibraryDir(folderPath)}
                   onScanFolder={(folderPath) => shelf.scanFolder(folderPath)}
                   onImportPlugin={(sourcePath, mode) => shelf.importPlugin(sourcePath, mode)}
                   onInspect={(id, loc) => void handleInspect(id, loc)}

@@ -62,6 +62,7 @@ const EMPTY_DEV_STATE: AppStateSnapshot = {
   env: {
     libraryDir: "~/.gemini/plugin-shelf/library",
     libraryDirDisplay: "~/.gemini/plugin-shelf/library",
+    customLibraryDirs: [],
     globalPluginsDir: "~/.gemini/config/plugins",
     dataDir: "~/.gemini/plugin-shelf",
   },
@@ -406,6 +407,30 @@ export function useShelfApp() {
     [mutateWithState]
   );
 
+  const addLibraryDir = useCallback(
+    async (folderPath: string) => {
+      const trimmed = folderPath.trim();
+      if (!trimmed) return null;
+      return mutateWithState(
+        "shelf_add_library_dir",
+        { path: trimmed },
+        "Added library folder"
+      );
+    },
+    [mutateWithState]
+  );
+
+  const removeLibraryDir = useCallback(
+    async (folderPath: string) => {
+      return mutateWithState(
+        "shelf_remove_library_dir",
+        { path: folderPath },
+        "Removed library folder"
+      );
+    },
+    [mutateWithState]
+  );
+
   return {
     state,
     isStandalone,
@@ -429,5 +454,7 @@ export function useShelfApp() {
     scanFolder,
     importPlugin,
     removeFromShelf,
+    addLibraryDir,
+    removeLibraryDir,
   };
 }

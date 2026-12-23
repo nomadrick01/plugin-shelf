@@ -32,6 +32,7 @@ describe("state-store", () => {
       activeProjectId: null,
       projects: [],
       presets: [],
+      customLibraryDirs: [],
     });
   });
 
@@ -70,5 +71,26 @@ describe("state-store", () => {
 
     const afterDelete = await store.deletePreset(preset.id);
     expect(afterDelete.presets).toHaveLength(0);
+  });
+
+  it("adds and removes custom library folders while rejecting the default folder", async () => {
+    const defaultLib = path.join(tmpRoot, "default-lib");
+    const customLib = path.join(tmpRoot, "custom-lib");
+    await fs.mkdir(defaultLib, { recursive: true });
+    await fs.mkdir(customLib, { recursive: true });
+
+    await expect(store.addCustomLibraryDir(defaultLib, defaultLib)).rejects.toThrow(
+      /already the default/i
+    );
+
+    const added = await store.addCustomLibraryDir(customLib, defaultLib);
+    expect(added.state.customLibraryDirs).toEqual([customLib]);
+
+    // Adding again is idempotent
+    const addedAgain = await store.addCustomLibraryDir(customLib, defaultLib);
+    expect(addedAgain.state.customLibraryDirs).toEqual([customLib]);
+
+    const afterRemove = await store.removeCustomLibraryDir(customLib);
+    expect(afterRemove.customLibraryDirs).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { EnvPaths } from "../shared/types.js";
+import { CustomLibraryDirInfo, EnvPaths } from "../shared/types.js";
 
 export interface ShelfConfig {
   pluginRoot: string;
@@ -102,10 +102,14 @@ export function resolveConfig(argv: string[] = process.argv.slice(2)): ShelfConf
   };
 }
 
-export function toEnvPaths(config: ShelfConfig): EnvPaths {
+export function toEnvPaths(
+  config: ShelfConfig,
+  customLibraryDirs: CustomLibraryDirInfo[] = []
+): EnvPaths {
   return {
     libraryDir: config.libraryDir,
     libraryDirDisplay: toTildePath(config.libraryDir),
+    customLibraryDirs,
     globalPluginsDir: config.globalPluginsDir,
     dataDir: config.dataDir,
   };

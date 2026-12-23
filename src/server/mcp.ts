@@ -1,4 +1,7 @@
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -6,10 +9,15 @@ import {
   ApplyPresetResult,
   ProjectStatus,
 } from "../shared/types.js";
-import { ShelfConfig, toEnvPaths } from "./config.js";
+import { ShelfConfig, normalizeAbsolutePath, toEnvPaths } from "./config.js";
+import { isDirectory } from "./fs-utils.js";
 import { inspectPlugin } from "./plugin-inspector.js";
 import { importPlugin, movePlugin, removeFromShelf } from "./plugin-mover.js";
-import { scanFolderForPlugins, scanPluginDirectory } from "./plugin-scanner.js";
+import {
+  scanAllShelfLibraries,
+  scanFolderForPlugins,
+  scanPluginDirectory,
+} from "./plugin-scanner.js";
 import {
   readProjectStatus,
   setGitExclude,
@@ -40,17 +48,63 @@ function errorResult(err: unknown) {
   };
 }
 
+function isUsefulWorkspaceDir(candidate: string, config: ShelfConfig): boolean {
+  const normalized = normalizeAbsolutePath(candidate);
+  const root = path.parse(normalized).root;
+  const home = normalizeAbsolutePath(os.homedir());
+  const pluginRoot = normalizeAbsolutePath(config.pluginRoot);
+  if (normalized === root || normalized === home || normalized === pluginRoot) {
+    return false;
+  }
+  return true;
+}
+
+async function detectConversationProjectPath(
+  server: McpServer,
+  config: ShelfConfig
+): Promise<string | null> {
+  // 1. Prefer MCP roots when supported by the host client
+  try {
+    const clientCaps = server.server.getClientCapabilities();
+    if (clientCaps?.roots) {
+      const result = await server.server.listRoots();
+      for (const root of result.roots ?? []) {
+        if (root.uri?.startsWith("file://")) {
+          const fsPath = normalizeAbsolutePath(fileURLToPath(root.uri));
+          if (isUsefulWorkspaceDir(fsPath, config) && (await isDirectory(fsPath))) {
+            return fsPath;
+          }
+        }
+      }
+    }
+  } catch {
+    // Host may not implement roots/list or may reject it
+  }
+
+  // 2. Fallback to process.cwd() if launched inside a real workspace directory
+  try {
+    const cwd = normalizeAbsolutePath(process.cwd());
+    if (isUsefulWorkspaceDir(cwd, config) && (await isDirectory(cwd))) {
+      return cwd;
+    }
+  } catch {
+    // Ignore
+  }
+
+  return null;
+}
+
 export async function buildAppStateSnapshot(
   config: ShelfConfig,
   store: StateStore
 ): Promise<AppStateSnapshot> {
-  const [state, shelfPlugins, globalPlugins] = await Promise.all([
-    store.read(),
-    scanPluginDirectory(config.libraryDir, "shelf", config.pluginRoot),
+  const state = await store.read();
+  const [shelfScan, globalPlugins] = await Promise.all([
+    scanAllShelfLibraries(config.libraryDir, state.customLibraryDirs, config.pluginRoot),
     scanPluginDirectory(config.globalPluginsDir, "global", config.pluginRoot),
   ]);
 
-  const installedShelfIds = shelfPlugins.map((p) => p.id);
+  const installedShelfIds = shelfScan.plugins.map((p) => p.id);
   const projectStatuses: Record<string, ProjectStatus> = {};
 
   await Promise.all(
@@ -58,18 +112,19 @@ export async function buildAppStateSnapshot(
       projectStatuses[project.id] = await readProjectStatus(
         project.id,
         project.path,
-        config.libraryDir,
-        installedShelfIds
+        shelfScan.allLibraryDirs,
+        installedShelfIds,
+        shelfScan.pluginLibraryMap
       );
     })
   );
 
   return {
-    env: toEnvPaths(config),
+    env: toEnvPaths(config, shelfScan.customLibraryInfos),
     activeProjectId: state.activeProjectId,
     projects: state.projects,
     projectStatuses,
-    shelfPlugins,
+    shelfPlugins: shelfScan.plugins,
     globalPlugins,
     presets: state.presets,
   };
@@ -86,11 +141,22 @@ function summarizeSnapshot(snapshot: AppStateSnapshot): string {
 
 export function createShelfMcpServer(config: ShelfConfig): McpServer {
   const store = new StateStore(config.stateFilePath);
+  let hasSyncedConversationProject = false;
 
   const server = new McpServer({
     name: "plugin-shelf",
     version: "0.1.0",
   });
+
+  async function syncDefaultProject(explicitPath?: string): Promise<void> {
+    const targetPath = explicitPath?.trim() || (await detectConversationProjectPath(server, config));
+    if (!targetPath) return;
+    try {
+      await store.addProject(targetPath);
+    } catch {
+      // Ignore if path is not a valid directory on disk
+    }
+  }
 
   // UI Resource (read fresh from disk on every request so UI rebuilds take effect on reload)
   server.registerResource(
@@ -126,12 +192,12 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     {
       title: "Open Plugin Shelf",
       description:
-        "Open the Plugin Shelf panel to toggle Antigravity plugins per project, manage presets, inspect plugins, and organize the shelf library.",
+        "Open the Plugin Shelf panel to toggle Antigravity plugins per project, manage presets, inspect plugins, and organize the shelf library. Pass projectPath with the current conversation's workspace directory when available so it becomes the default active project.",
       inputSchema: {
         projectPath: z
           .string()
           .optional()
-          .describe("Optional project directory path to register and select on open."),
+          .describe("Active conversation workspace/project directory path to select by default on open."),
       },
       _meta: {
         ui: {
@@ -150,13 +216,8 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ projectPath }) => {
       try {
-        if (projectPath && projectPath.trim()) {
-          try {
-            await store.addProject(projectPath.trim());
-          } catch {
-            // If optional projectPath is invalid on disk, still open the shelf gracefully
-          }
-        }
+        await syncDefaultProject(projectPath);
+        hasSyncedConversationProject = true;
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(summarizeSnapshot(snapshot), snapshot);
       } catch (err) {
@@ -177,6 +238,10 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async () => {
       try {
+        if (!hasSyncedConversationProject) {
+          await syncDefaultProject();
+          hasSyncedConversationProject = true;
+        }
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(summarizeSnapshot(snapshot), snapshot);
       } catch (err) {
@@ -268,13 +333,18 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         if (!project) {
           throw new Error(`Project not found: ${projectId}`);
         }
-        const shelfPlugins = await scanPluginDirectory(config.libraryDir, "shelf", config.pluginRoot);
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
         await toggleProjectPlugin(
           project.path,
-          config.libraryDir,
+          shelfScan.allLibraryDirs,
           pluginId,
           enabled,
-          shelfPlugins.map((p) => p.id)
+          shelfScan.plugins.map((p) => p.id),
+          shelfScan.pluginLibraryMap
         );
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(
@@ -305,7 +375,17 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
         if (!project) {
           throw new Error(`Project not found: ${projectId}`);
         }
-        await writeProjectPlugins(project.path, config.libraryDir, pluginIds);
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        await writeProjectPlugins(
+          project.path,
+          shelfScan.allLibraryDirs,
+          pluginIds,
+          shelfScan.pluginLibraryMap
+        );
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(`Updated plugins for ${project.name}.`, snapshot);
       } catch (err) {
@@ -415,8 +495,12 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
           throw new Error(`Preset not found: ${presetId}`);
         }
 
-        const shelfPlugins = await scanPluginDirectory(config.libraryDir, "shelf", config.pluginRoot);
-        const shelfIdSet = new Set(shelfPlugins.map((p) => p.id));
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        const shelfIdSet = new Set(shelfScan.plugins.map((p) => p.id));
 
         const available = preset.plugins.filter((id) => shelfIdSet.has(id));
         const missingPlugins = preset.plugins.filter((id) => !shelfIdSet.has(id));
@@ -426,8 +510,9 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
           const current = await readProjectStatus(
             project.id,
             project.path,
-            config.libraryDir,
-            shelfPlugins.map((p) => p.id)
+            shelfScan.allLibraryDirs,
+            shelfScan.plugins.map((p) => p.id),
+            shelfScan.pluginLibraryMap
           );
           if (current.configParseError) {
             throw new Error(`Refusing to modify malformed .agents/plugins.json: ${current.configParseError}`);
@@ -435,7 +520,12 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
           nextIds = Array.from(new Set([...current.enabledPlugins, ...available]));
         }
 
-        await writeProjectPlugins(project.path, config.libraryDir, nextIds);
+        await writeProjectPlugins(
+          project.path,
+          shelfScan.allLibraryDirs,
+          nextIds,
+          shelfScan.pluginLibraryMap
+        );
         const snapshot = await buildAppStateSnapshot(config, store);
         const result: ApplyPresetResult = {
           state: snapshot,
@@ -467,7 +557,16 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ pluginId, location }) => {
       try {
-        const baseDir = location === "shelf" ? config.libraryDir : config.globalPluginsDir;
+        let baseDir = config.globalPluginsDir;
+        if (location === "shelf") {
+          const state = await store.read();
+          const shelfScan = await scanAllShelfLibraries(
+            config.libraryDir,
+            state.customLibraryDirs,
+            config.pluginRoot
+          );
+          baseDir = shelfScan.pluginLibraryMap.get(pluginId) ?? config.libraryDir;
+        }
         const inspection = await inspectPlugin(pluginId, location, baseDir, config.pluginRoot);
         return okResult(`Inspected "${inspection.plugin.displayName}".`, inspection);
       } catch (err) {
@@ -489,12 +588,71 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ pluginId, direction }) => {
       try {
-        await movePlugin(config, pluginId, direction);
+        let shelfLibDir = config.libraryDir;
+        if (direction === "to_global") {
+          const state = await store.read();
+          const shelfScan = await scanAllShelfLibraries(
+            config.libraryDir,
+            state.customLibraryDirs,
+            config.pluginRoot
+          );
+          shelfLibDir = shelfScan.pluginLibraryMap.get(pluginId) ?? config.libraryDir;
+        }
+        await movePlugin(config, pluginId, direction, shelfLibDir);
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(
           `Moved "${pluginId}" to ${direction === "to_shelf" ? "shelf library" : "global plugins"}.`,
           snapshot
         );
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "shelf_add_library_dir",
+    {
+      title: "Add Custom Library Folder",
+      description:
+        "Register a custom library folder so plugins inside it are automatically discovered as shelf items.",
+      inputSchema: {
+        path: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ path: folderPath }) => {
+      try {
+        const added = await store.addCustomLibraryDir(folderPath, config.libraryDir);
+        const snapshot = await buildAppStateSnapshot(config, store);
+        const count =
+          snapshot.env.customLibraryDirs.find((d) => d.path === added.path)?.pluginCount ?? 0;
+        return okResult(
+          `Added library folder (${count} plugin(s) discovered).`,
+          snapshot
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "shelf_remove_library_dir",
+    {
+      title: "Remove Custom Library Folder",
+      description:
+        "Remove a custom library folder from Plugin Shelf without deleting any files on disk.",
+      inputSchema: {
+        path: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ path: folderPath }) => {
+      try {
+        await store.removeCustomLibraryDir(folderPath);
+        const snapshot = await buildAppStateSnapshot(config, store);
+        return okResult("Removed custom library folder.", snapshot);
       } catch (err) {
         return errorResult(err);
       }
@@ -513,13 +671,14 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ folderPath }) => {
       try {
-        const [shelfPlugins, globalPlugins] = await Promise.all([
-          scanPluginDirectory(config.libraryDir, "shelf", config.pluginRoot),
+        const state = await store.read();
+        const [shelfScan, globalPlugins] = await Promise.all([
+          scanAllShelfLibraries(config.libraryDir, state.customLibraryDirs, config.pluginRoot),
           scanPluginDirectory(config.globalPluginsDir, "global", config.pluginRoot),
         ]);
         const result = await scanFolderForPlugins(
           folderPath,
-          new Set(shelfPlugins.map((p) => p.id)),
+          new Set(shelfScan.plugins.map((p) => p.id)),
           new Set(globalPlugins.map((p) => p.id))
         );
         return okResult(`Found ${result.candidates.length} plugin candidate(s).`, result);
@@ -565,7 +724,14 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
     },
     async ({ pluginId, confirmDeleteDirectory }) => {
       try {
-        await removeFromShelf(config, pluginId, confirmDeleteDirectory);
+        const state = await store.read();
+        const shelfScan = await scanAllShelfLibraries(
+          config.libraryDir,
+          state.customLibraryDirs,
+          config.pluginRoot
+        );
+        const owningDir = shelfScan.pluginLibraryMap.get(pluginId) ?? config.libraryDir;
+        await removeFromShelf(config, pluginId, confirmDeleteDirectory, owningDir);
         const snapshot = await buildAppStateSnapshot(config, store);
         return okResult(`Removed "${pluginId}" from shelf library.`, snapshot);
       } catch (err) {

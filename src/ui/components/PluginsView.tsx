@@ -5,7 +5,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
-  FolderPlus,
+  Folder,
   Package,
   Search,
   XCircle,
@@ -19,7 +19,6 @@ interface PluginsViewProps {
   shelfPlugins: PluginSummary[];
   globalPlugins: PluginSummary[];
   inspectedKey: string | null;
-  onAddProject: (path: string) => Promise<unknown>;
   onTogglePlugin: (pluginId: string, enabled: boolean) => void;
   onDisableAll: () => void;
   onSaveAsPreset: () => void;
@@ -43,7 +42,6 @@ export function PluginsView({
   shelfPlugins,
   globalPlugins,
   inspectedKey,
-  onAddProject,
   onTogglePlugin,
   onDisableAll,
   onSaveAsPreset,
@@ -52,8 +50,6 @@ export function PluginsView({
   onGoToLibrary,
 }: PluginsViewProps) {
   const [query, setQuery] = useState("");
-  const [newProjectPath, setNewProjectPath] = useState("");
-  const [adding, setAdding] = useState(false);
   const [globalExpanded, setGlobalExpanded] = useState(true);
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -83,48 +79,15 @@ export function PluginsView({
   const canToggle = Boolean(activeProject && activeStatus && !activeStatus.configParseError);
   const enabledCount = activeStatus?.enabledPlugins.length ?? 0;
 
-  const handleFirstProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjectPath.trim() || adding) return;
-    setAdding(true);
-    try {
-      const res = await onAddProject(newProjectPath);
-      if (res) setNewProjectPath("");
-    } finally {
-      setAdding(false);
-    }
-  };
-
   return (
     <div className="ps-stack">
       {!activeProject && (
-        <div className="ps-empty">
-          <FolderPlus size={22} style={{ color: "var(--ps-text-tertiary)" }} />
-          <h3 className="ps-empty-title">No project selected</h3>
-          <p className="ps-empty-text">
-            Add a project directory to toggle shelf plugins per project using native{" "}
-            <code>.agents/plugins.json</code> files.
-          </p>
-          <form
-            className="ps-row"
-            style={{ width: "100%", maxWidth: 360, flexWrap: "nowrap" }}
-            onSubmit={handleFirstProject}
-          >
-            <input
-              type="text"
-              className="ps-input ps-input-mono"
-              placeholder="~/Workspace/my-project"
-              value={newProjectPath}
-              onChange={(e) => setNewProjectPath(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="ps-btn ps-btn-primary"
-              disabled={!newProjectPath.trim() || adding}
-            >
-              Add
-            </button>
-          </form>
+        <div className="ps-banner ps-banner-neutral">
+          <Folder size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>
+            No active project detected. Open Plugin Shelf inside a project conversation or pick one
+            from the header menu to toggle plugins.
+          </span>
         </div>
       )}
 

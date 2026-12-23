@@ -33,11 +33,13 @@ async function safeMoveEntry(sourcePath: string, destPath: string): Promise<void
 export async function movePlugin(
   config: ShelfConfig,
   pluginId: string,
-  direction: MoveDirection
+  direction: MoveDirection,
+  shelfLibraryDir?: string
 ): Promise<void> {
   const validId = assertValidPluginId(pluginId);
-  const sourceDir = direction === "to_shelf" ? config.globalPluginsDir : config.libraryDir;
-  const destDir = direction === "to_shelf" ? config.libraryDir : config.globalPluginsDir;
+  const targetShelfDir = shelfLibraryDir ? normalizeAbsolutePath(shelfLibraryDir) : config.libraryDir;
+  const sourceDir = direction === "to_shelf" ? config.globalPluginsDir : targetShelfDir;
+  const destDir = direction === "to_shelf" ? targetShelfDir : config.globalPluginsDir;
 
   const sourcePath = path.join(sourceDir, validId);
   const destPath = path.join(destDir, validId);
@@ -106,10 +108,12 @@ export async function importPlugin(
 export async function removeFromShelf(
   config: ShelfConfig,
   pluginId: string,
-  confirmDeleteDirectory?: boolean
+  confirmDeleteDirectory?: boolean,
+  shelfLibraryDir?: string
 ): Promise<void> {
   const validId = assertValidPluginId(pluginId);
-  const entryPath = path.join(config.libraryDir, validId);
+  const targetShelfDir = shelfLibraryDir ? normalizeAbsolutePath(shelfLibraryDir) : config.libraryDir;
+  const entryPath = path.join(targetShelfDir, validId);
 
   const stat = await lstatOrNull(entryPath);
   if (!stat) {

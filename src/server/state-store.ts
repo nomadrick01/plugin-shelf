@@ -16,6 +16,7 @@ export function createEmptyState(): PersistedState {
     activeProjectId: null,
     projects: [],
     presets: [],
+    customLibraryDirs: [],
   };
 }
 
@@ -81,6 +82,15 @@ export class StateStore {
     const presets = Array.isArray(raw.presets)
       ? raw.presets.map(sanitizePresetRecord).filter((p): p is PresetRecord => p !== null)
       : [];
+    const customLibraryDirs = Array.isArray(raw.customLibraryDirs)
+      ? Array.from(
+          new Set(
+            raw.customLibraryDirs
+              .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+              .map((d) => normalizeAbsolutePath(d))
+          )
+        )
+      : [];
 
     const activeProjectId =
       typeof raw.activeProjectId === "string" && projects.some((p) => p.id === raw.activeProjectId)
@@ -92,6 +102,7 @@ export class StateStore {
       activeProjectId,
       projects,
       presets,
+      customLibraryDirs,
     };
   }
 
@@ -101,6 +112,9 @@ export class StateStore {
       activeProjectId: state.activeProjectId,
       projects: state.projects,
       presets: state.presets,
+      customLibraryDirs: Array.from(
+        new Set(state.customLibraryDirs.map((d) => normalizeAbsolutePath(d)))
+      ),
     };
     await atomicWriteFile(this.stateFilePath, JSON.stringify(normalized, null, 2) + "\n");
   }
@@ -209,6 +223,39 @@ export class StateStore {
       throw new Error(`Preset not found: ${presetId}`);
     }
     state.presets.splice(index, 1);
+    await this.write(state);
+    return state;
+  }
+
+  async addCustomLibraryDir(
+    inputPath: string,
+    defaultLibraryDir: string
+  ): Promise<{ state: PersistedState; path: string }> {
+    const normalizedPath = normalizeAbsolutePath(inputPath);
+    const normalizedDefault = normalizeAbsolutePath(defaultLibraryDir);
+    if (normalizedPath === normalizedDefault) {
+      throw new Error(`"${normalizedPath}" is already the default shelf library folder.`);
+    }
+    if (!(await isDirectory(normalizedPath))) {
+      throw new Error(`Library folder does not exist or is not a directory: ${normalizedPath}`);
+    }
+
+    const state = await this.read();
+    if (!state.customLibraryDirs.includes(normalizedPath)) {
+      state.customLibraryDirs.push(normalizedPath);
+      await this.write(state);
+    }
+    return { state, path: normalizedPath };
+  }
+
+  async removeCustomLibraryDir(inputPath: string): Promise<PersistedState> {
+    const normalizedPath = normalizeAbsolutePath(inputPath);
+    const state = await this.read();
+    const index = state.customLibraryDirs.indexOf(normalizedPath);
+    if (index === -1) {
+      throw new Error(`Custom library folder not found: ${normalizedPath}`);
+    }
+    state.customLibraryDirs.splice(index, 1);
     await this.write(state);
     return state;
   }

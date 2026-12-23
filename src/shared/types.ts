@@ -12,6 +12,8 @@ export interface PluginSummary {
   id: string; // Directory / symlink name
   location: PluginLocation;
   path: string; // Absolute path in shelf or global dir
+  libraryDir?: string; // Owning library directory for shelf plugins
+  isCustomLibrary?: boolean; // True when sourced from a user-added custom library folder
   isSymlink: boolean;
   symlinkTarget: string | null; // Resolved target if symlink
   isBrokenSymlink: boolean;
@@ -88,16 +90,25 @@ export interface PresetRecord {
   updatedAt: string;
 }
 
+export interface CustomLibraryDirInfo {
+  path: string; // Absolute normalized path
+  displayPath: string; // Tilde-shortened when under $HOME
+  exists: boolean;
+  pluginCount: number;
+}
+
 export interface PersistedState {
   version: 1;
   activeProjectId: string | null;
   projects: ProjectRecord[];
   presets: PresetRecord[];
+  customLibraryDirs: string[];
 }
 
 export interface EnvPaths {
   libraryDir: string;
   libraryDirDisplay: string; // Tilde-shortened when under $HOME
+  customLibraryDirs: CustomLibraryDirInfo[];
   globalPluginsDir: string;
   dataDir: string;
 }

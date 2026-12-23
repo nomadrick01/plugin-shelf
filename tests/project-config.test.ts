@@ -136,4 +136,64 @@ describe("project-config", () => {
       /Invalid plugin ID/i
     );
   });
+
+  it("groups plugins across default and custom library folders while preserving unrelated entries", async () => {
+    const customLibDir = path.join(tmpRoot, "custom-library");
+    await fs.mkdir(customLibDir, { recursive: true });
+    const configPath = getPluginsConfigPath(projectDir);
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await fs.writeFile(
+      configPath,
+      JSON.stringify({
+        entries: [{ path: "/unrelated/plugins", include_only: ["keep-me"] }],
+      })
+    );
+
+    const map = new Map<string, string>([
+      ["default-plugin", libraryDir],
+      ["custom-plugin", customLibDir],
+    ]);
+
+    await writeProjectPlugins(
+      projectDir,
+      [libraryDir, customLibDir],
+      ["default-plugin", "custom-plugin"],
+      map
+    );
+
+    const written = JSON.parse(await fs.readFile(configPath, "utf8"));
+    expect(written.entries).toHaveLength(3);
+    expect(written.entries[0]).toEqual({ path: "/unrelated/plugins", include_only: ["keep-me"] });
+
+    const status = await readProjectStatus(
+      "p1",
+      projectDir,
+      [libraryDir, customLibDir],
+      ["default-plugin", "custom-plugin"],
+      map
+    );
+    expect(status.enabledPlugins).toEqual(["custom-plugin", "default-plugin"]);
+    expect(status.hasOtherEntries).toBe(true);
+
+    // Turning off custom-plugin removes only the customLibDir entry
+    await toggleProjectPlugin(
+      projectDir,
+      [libraryDir, customLibDir],
+      "custom-plugin",
+      false,
+      ["default-plugin", "custom-plugin"],
+      map
+    );
+    const afterToggle = JSON.parse(await fs.readFile(configPath, "utf8"));
+    expect(afterToggle.entries).toHaveLength(2);
+    const statusAfter = await readProjectStatus(
+      "p1",
+      projectDir,
+      [libraryDir, customLibDir],
+      ["default-plugin", "custom-plugin"],
+      map
+    );
+    expect(statusAfter.enabledPlugins).toEqual(["default-plugin"]);
+    expect(statusAfter.hasOtherEntries).toBe(true);
+  });
 });

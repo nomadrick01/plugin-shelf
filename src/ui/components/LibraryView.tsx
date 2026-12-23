@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AlertTriangle,
   ArrowUpFromLine,
   Copy,
   Download,
   Eye,
+  Folder,
+  FolderPlus,
   FolderSearch,
   HardDrive,
   Link2,
@@ -20,6 +23,8 @@ import type {
 interface LibraryViewProps {
   env: EnvPaths;
   shelfPlugins: PluginSummary[];
+  onAddLibraryDir: (folderPath: string) => Promise<unknown>;
+  onRemoveLibraryDir: (folderPath: string) => Promise<unknown>;
   onScanFolder: (folderPath: string) => Promise<ScanFolderResult | null>;
   onImportPlugin: (sourcePath: string, mode: "symlink" | "copy") => Promise<unknown>;
   onInspect: (pluginId: string, location: PluginLocation) => void;
@@ -27,20 +32,44 @@ interface LibraryViewProps {
   onRequestRemove: (plugin: PluginSummary) => void;
 }
 
+function folderBasename(p: string): string {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? p;
+}
+
 export function LibraryView({
   env,
   shelfPlugins,
+  onAddLibraryDir,
+  onRemoveLibraryDir,
   onScanFolder,
   onImportPlugin,
   onInspect,
   onMoveToGlobal,
   onRequestRemove,
 }: LibraryViewProps) {
+  const [newLibPath, setNewLibPath] = useState("");
+  const [addingLib, setAddingLib] = useState(false);
   const [folderPath, setFolderPath] = useState("");
   const [mode, setMode] = useState<"symlink" | "copy">("symlink");
   const [scanning, setScanning] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   const [scanResult, setScanResult] = useState<ScanFolderResult | null>(null);
+
+  const defaultPluginCount = shelfPlugins.filter((p) => !p.isCustomLibrary).length;
+
+  const handleAddLibraryDir = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newLibPath.trim();
+    if (!trimmed || addingLib) return;
+    setAddingLib(true);
+    try {
+      const res = await onAddLibraryDir(trimmed);
+      if (res) setNewLibPath("");
+    } finally {
+      setAddingLib(false);
+    }
+  };
 
   const handleScan = async () => {
     const trimmed = folderPath.trim();
@@ -85,12 +114,81 @@ export function LibraryView({
 
   return (
     <div className="ps-stack">
-      <div className="ps-banner ps-banner-neutral" style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-        <div className="ps-row" style={{ gap: 6, minWidth: 0 }}>
-          <HardDrive size={14} style={{ flexShrink: 0 }} />
-          <span className="ps-mono">{env.libraryDirDisplay}</span>
+      {/* Library Folders */}
+      <div className="ps-panel">
+        <div className="ps-row-between">
+          <span className="ps-section-label">
+            <HardDrive size={12} /> Library folders
+          </span>
+          <span className="ps-badge">{shelfPlugins.length} total</span>
         </div>
-        <span className="ps-badge">{shelfPlugins.length} installed</span>
+
+        <div className="ps-stack-sm">
+          <div className="ps-library-row">
+            <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+              <div className="ps-row" style={{ gap: 6 }}>
+                <Folder size={13} style={{ flexShrink: 0, color: "var(--ps-text-secondary)" }} />
+                <span className="ps-mono" style={{ fontWeight: 500 }}>
+                  {env.libraryDirDisplay}
+                </span>
+                <span className="ps-badge ps-badge-info">Default</span>
+              </div>
+            </div>
+            <span className="ps-badge">{defaultPluginCount} plugins</span>
+          </div>
+
+          {env.customLibraryDirs.map((dir) => (
+            <div key={dir.path} className="ps-library-row">
+              <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+                <div className="ps-row" style={{ gap: 6 }}>
+                  <Folder size={13} style={{ flexShrink: 0, color: "var(--ps-text-secondary)" }} />
+                  <span className="ps-mono" style={{ fontWeight: 500 }}>
+                    {dir.displayPath}
+                  </span>
+                  {!dir.exists && (
+                    <span className="ps-badge ps-badge-danger">
+                      <AlertTriangle size={10} /> Missing
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="ps-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                <span className="ps-badge">{dir.pluginCount} plugins</span>
+                <button
+                  type="button"
+                  className="ps-icon-btn"
+                  title="Remove custom library folder (keeps files on disk)"
+                  aria-label={`Remove library folder ${dir.displayPath}`}
+                  onClick={() => void onRemoveLibraryDir(dir.path)}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <form
+          className="ps-row"
+          style={{ flexWrap: "nowrap", marginTop: 2 }}
+          onSubmit={handleAddLibraryDir}
+        >
+          <input
+            type="text"
+            className="ps-input ps-input-mono"
+            placeholder="~/my-plugins (auto-imports plugins inside)"
+            aria-label="Custom library folder path"
+            value={newLibPath}
+            onChange={(e) => setNewLibPath(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="ps-btn ps-btn-sm ps-btn-primary"
+            disabled={!newLibPath.trim() || addingLib}
+          >
+            <FolderPlus size={13} /> {addingLib ? "Adding…" : "Add"}
+          </button>
+        </form>
       </div>
 
       {/* Import / Scan Panel */}
@@ -225,6 +323,11 @@ export function LibraryView({
                 <div className="ps-row" style={{ gap: 6 }}>
                   <span style={{ fontWeight: 600 }}>{plugin.displayName}</span>
                   <span className="ps-card-version">{plugin.id}</span>
+                  {plugin.isCustomLibrary && plugin.libraryDir && (
+                    <span className="ps-badge ps-badge-info" title={plugin.libraryDir}>
+                      <Folder size={11} /> {folderBasename(plugin.libraryDir)}
+                    </span>
+                  )}
                   {plugin.isSymlink ? (
                     <span className="ps-badge" title={plugin.symlinkTarget ?? undefined}>
                       <Link2 size={11} /> Symlink

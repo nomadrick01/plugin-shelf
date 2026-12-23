@@ -119,8 +119,9 @@ export async function setGitExclude(projectPath: string, exclude: boolean): Prom
 export async function readProjectStatus(
   projectId: string,
   projectPath: string,
-  libraryDir: string,
-  installedShelfPluginIds: string[] = []
+  libraryDirOrDirs: string | string[],
+  installedShelfPluginIds: string[] = [],
+  pluginLibraryMap?: Map<string, string>
 ): Promise<ProjectStatus> {
   const existsOnDisk = await isDirectory(projectPath);
   if (!existsOnDisk) {
@@ -178,23 +179,36 @@ export async function readProjectStatus(
 
   const root = res.data;
   const entries = Array.isArray(root.entries) ? root.entries : [];
-  const shelfIndex = await findShelfEntryIndex(entries, projectPath, libraryDir);
+  const allLibDirs = Array.isArray(libraryDirOrDirs) ? libraryDirOrDirs : [libraryDirOrDirs];
+  const matchedIndices = new Set<number>();
+  const enabledSet = new Set<string>();
 
-  let enabledPlugins: string[] = [];
-  if (shelfIndex !== -1) {
-    const matched = entries[shelfIndex];
-    if (isPlainObject(matched) && Array.isArray(matched.include_only)) {
-      enabledPlugins = Array.from(
-        new Set(matched.include_only.filter((item): item is string => typeof item === "string"))
-      ).sort();
-    } else {
-      // Matched shelf entry without include_only enables all currently installed shelf plugins
-      enabledPlugins = Array.from(new Set(installedShelfPluginIds)).sort();
+  for (const libDir of allLibDirs) {
+    const normalizedLib = normalizeAbsolutePath(libDir);
+    const idx = await findShelfEntryIndex(entries, projectPath, normalizedLib);
+    if (idx !== -1) {
+      matchedIndices.add(idx);
+      const matched = entries[idx];
+      if (isPlainObject(matched) && Array.isArray(matched.include_only)) {
+        for (const item of matched.include_only) {
+          if (typeof item === "string") {
+            enabledSet.add(item);
+          }
+        }
+      } else {
+        // Matched library entry without include_only enables all plugins from that library
+        for (const id of installedShelfPluginIds) {
+          if (!pluginLibraryMap || pluginLibraryMap.get(id) === normalizedLib) {
+            enabledSet.add(id);
+          }
+        }
+      }
     }
   }
 
+  const enabledPlugins = Array.from(enabledSet).sort();
   const hasInherits = Array.isArray(root.inherits) && root.inherits.length > 0;
-  const hasOtherEntries = entries.length > (shelfIndex !== -1 ? 1 : 0) || hasInherits;
+  const hasOtherEntries = entries.length > matchedIndices.size || hasInherits;
 
   return {
     projectId,
@@ -209,13 +223,22 @@ export async function readProjectStatus(
 
 export async function writeProjectPlugins(
   projectPath: string,
-  libraryDir: string,
-  pluginIds: string[]
+  libraryDirOrDirs: string | string[],
+  pluginIds: string[],
+  pluginLibraryMap?: Map<string, string>
 ): Promise<void> {
   if (!(await isDirectory(projectPath))) {
     throw new Error(`Project directory does not exist: ${projectPath}`);
   }
 
+  const allLibDirs = Array.from(
+    new Set(
+      (Array.isArray(libraryDirOrDirs) ? libraryDirOrDirs : [libraryDirOrDirs]).map((d) =>
+        normalizeAbsolutePath(d)
+      )
+    )
+  );
+  const defaultLibDir = allLibDirs[0];
   const nextEnabled = Array.from(new Set(pluginIds.map((id) => assertValidPluginId(id)))).sort();
   const configPath = getPluginsConfigPath(projectPath);
   const existing = await readJsonFile(configPath);
@@ -231,34 +254,48 @@ export async function writeProjectPlugins(
     root = { ...existing.data };
   }
 
-  const entries: unknown[] = Array.isArray(root.entries) ? [...root.entries] : [];
-  const shelfIndex = await findShelfEntryIndex(entries, projectPath, libraryDir);
-  const shelfEntryPath = toTildePath(libraryDir);
+  // Group requested enabled plugin IDs by their owning library dir
+  const grouped = new Map<string, string[]>();
+  for (const id of nextEnabled) {
+    const owner = pluginLibraryMap?.get(id)
+      ? normalizeAbsolutePath(pluginLibraryMap.get(id)!)
+      : defaultLibDir;
+    const list = grouped.get(owner) ?? [];
+    list.push(id);
+    grouped.set(owner, list);
+  }
 
-  if (nextEnabled.length > 0) {
-    if (shelfIndex !== -1 && isPlainObject(entries[shelfIndex])) {
-      const existingEntry = entries[shelfIndex] as Record<string, unknown>;
-      entries[shelfIndex] = {
-        ...existingEntry,
-        path: typeof existingEntry.path === "string" ? existingEntry.path : shelfEntryPath,
-        include_only: nextEnabled,
-      };
-    } else {
-      entries.push({
-        path: shelfEntryPath,
-        include_only: nextEnabled,
-      });
+  const entries: unknown[] = Array.isArray(root.entries) ? [...root.entries] : [];
+  const managedLibDirs = Array.from(new Set([...allLibDirs, ...grouped.keys()]));
+
+  for (const libDir of managedLibDirs) {
+    const ids = (grouped.get(libDir) ?? []).sort();
+    const idx = await findShelfEntryIndex(entries, projectPath, libDir);
+    const entryPath = toTildePath(libDir);
+
+    if (ids.length > 0) {
+      if (idx !== -1 && isPlainObject(entries[idx])) {
+        const existingEntry = entries[idx] as Record<string, unknown>;
+        entries[idx] = {
+          ...existingEntry,
+          path: typeof existingEntry.path === "string" ? existingEntry.path : entryPath,
+          include_only: ids,
+        };
+      } else {
+        entries.push({
+          path: entryPath,
+          include_only: ids,
+        });
+      }
+    } else if (idx !== -1) {
+      entries.splice(idx, 1);
     }
+  }
+
+  if (entries.length > 0) {
     root.entries = entries;
   } else {
-    if (shelfIndex !== -1) {
-      entries.splice(shelfIndex, 1);
-    }
-    if (entries.length > 0) {
-      root.entries = entries;
-    } else {
-      delete root.entries;
-    }
+    delete root.entries;
   }
 
   if (Object.keys(root).length === 0) {
@@ -277,13 +314,20 @@ export async function writeProjectPlugins(
 
 export async function toggleProjectPlugin(
   projectPath: string,
-  libraryDir: string,
+  libraryDirOrDirs: string | string[],
   pluginId: string,
   enabled: boolean,
-  installedShelfPluginIds: string[] = []
+  installedShelfPluginIds: string[] = [],
+  pluginLibraryMap?: Map<string, string>
 ): Promise<void> {
   const validId = assertValidPluginId(pluginId);
-  const status = await readProjectStatus("tmp", projectPath, libraryDir, installedShelfPluginIds);
+  const status = await readProjectStatus(
+    "tmp",
+    projectPath,
+    libraryDirOrDirs,
+    installedShelfPluginIds,
+    pluginLibraryMap
+  );
   if (status.configParseError) {
     throw new Error(`Refusing to modify malformed .agents/plugins.json: ${status.configParseError}`);
   }
@@ -293,5 +337,5 @@ export async function toggleProjectPlugin(
   } else {
     set.delete(validId);
   }
-  await writeProjectPlugins(projectPath, libraryDir, Array.from(set));
+  await writeProjectPlugins(projectPath, libraryDirOrDirs, Array.from(set), pluginLibraryMap);
 }
