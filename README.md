@@ -38,7 +38,7 @@ Antigravity's built-in plugin toggles are global: turning on a video or content 
 ## Quick Start
 
 ```bash
-git clone https://github.com/eliozh/plugin-shelf.git
+git clone https://github.com/nomadrick01/plugin-shelf.git
 cd plugin-shelf
 npm install
 npm run build
