@@ -38,7 +38,6 @@ export function SkillCard({
 
   return (
     <motion.article
-      layout="position"
       variants={{
         hidden: { opacity: 0, y: 6 },
         show: {

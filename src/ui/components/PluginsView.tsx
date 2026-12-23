@@ -1,10 +1,9 @@
-import { useMemo, useState } from "react";
-import { motion } from "motion/react";
+import { useMemo, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   BookmarkPlus,
   ChevronDown,
-  ChevronRight,
   FolderOpen,
   FolderPlus,
   Package,
@@ -50,6 +49,71 @@ const listVariants = {
     },
   },
 };
+
+const collapseTransition = {
+  duration: 0.22,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+function CollapsibleSection({
+  title,
+  count,
+  badge,
+  expanded,
+  onToggle,
+  children,
+}: {
+  title: string;
+  count: number;
+  badge?: string;
+  expanded: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section>
+      <div className="ps-section-header">
+        <button
+          type="button"
+          className="ps-collapsible-btn"
+          onClick={onToggle}
+          aria-expanded={expanded}
+        >
+          <motion.span
+            style={{ display: "inline-flex", alignItems: "center" }}
+            animate={{ rotate: expanded ? 0 : -90 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <ChevronDown size={13} />
+          </motion.span>
+          <span>
+            {title} <span className="ps-tab-count">{count}</span>
+          </span>
+        </button>
+        {badge && (
+          <span style={{ fontSize: 11.5, color: "var(--ps-text-tertiary)" }}>
+            {badge}
+          </span>
+        )}
+      </div>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="content"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={collapseTransition}
+            style={{ overflow: "hidden" }}
+          >
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
 
 export function PluginsView({
   activeProject,
@@ -259,226 +323,162 @@ export function PluginsView({
       </div>
 
       {/* 1. Shelf Plugins */}
-      <section>
-        <div className="ps-section-header">
-          <button
-            type="button"
-            className="ps-collapsible-btn"
-            onClick={() => setShelfPluginsExpanded((v) => !v)}
-            aria-expanded={shelfPluginsExpanded}
+      <CollapsibleSection
+        title="Shelf Plugins"
+        count={filteredShelfPlugins.length}
+        badge={activeProject ? "Per-project" : undefined}
+        expanded={shelfPluginsExpanded}
+        onToggle={() => setShelfPluginsExpanded((v) => !v)}
+      >
+        {shelfPlugins.length === 0 ? (
+          <div className="ps-empty" style={{ padding: "18px 14px" }}>
+            <Package size={20} style={{ color: "var(--ps-text-tertiary)" }} />
+            <p className="ps-empty-text">
+              Your shelf plugin library is empty. Import plugins from disk or move a global
+              plugin here to make it switchable per project.
+            </p>
+            <button
+              type="button"
+              className="ps-btn ps-btn-sm ps-btn-primary"
+              onClick={onGoToLibrary}
+            >
+              Open Library
+            </button>
+          </div>
+        ) : filteredShelfPlugins.length === 0 ? (
+          <div className="ps-banner ps-banner-neutral">
+            No shelf plugins match “{query}”.
+          </div>
+        ) : (
+          <motion.div
+            className="ps-grid"
+            variants={listVariants}
+            initial="hidden"
+            animate="show"
           >
-            {shelfPluginsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>
-              Shelf Plugins <span className="ps-tab-count">{filteredShelfPlugins.length}</span>
-            </span>
-          </button>
-          {activeProject && (
-            <span style={{ fontSize: 11.5, color: "var(--ps-text-tertiary)" }}>
-              Per-project
-            </span>
-          )}
-        </div>
-
-        {shelfPluginsExpanded && (
-          <>
-            {shelfPlugins.length === 0 ? (
-              <div className="ps-empty" style={{ padding: "18px 14px" }}>
-                <Package size={20} style={{ color: "var(--ps-text-tertiary)" }} />
-                <p className="ps-empty-text">
-                  Your shelf plugin library is empty. Import plugins from disk or move a global
-                  plugin here to make it switchable per project.
-                </p>
-                <button
-                  type="button"
-                  className="ps-btn ps-btn-sm ps-btn-primary"
-                  onClick={onGoToLibrary}
-                >
-                  Open Library
-                </button>
-              </div>
-            ) : filteredShelfPlugins.length === 0 ? (
-              <div className="ps-banner ps-banner-neutral">
-                No shelf plugins match “{query}”.
-              </div>
-            ) : (
-              <motion.div
-                className="ps-grid"
-                variants={listVariants}
-                initial="hidden"
-                animate="show"
-              >
-                {filteredShelfPlugins.map((plugin) => (
-                  <PluginCard
-                    key={plugin.id}
-                    plugin={plugin}
-                    enabled={enabledPluginsSet.has(plugin.id)}
-                    canToggle={canTogglePlugins}
-                    isInspected={inspectedKey === `plugin:shelf:${plugin.id}`}
-                    onToggle={(next) => onTogglePlugin(plugin.id, next)}
-                    onInspect={() => onInspectPlugin(plugin.id, "shelf")}
-                    onMove={() => onMovePlugin(plugin.id, "to_global")}
-                  />
-                ))}
-              </motion.div>
-            )}
-          </>
+            {filteredShelfPlugins.map((plugin) => (
+              <PluginCard
+                key={plugin.id}
+                plugin={plugin}
+                enabled={enabledPluginsSet.has(plugin.id)}
+                canToggle={canTogglePlugins}
+                isInspected={inspectedKey === `plugin:shelf:${plugin.id}`}
+                onToggle={(next) => onTogglePlugin(plugin.id, next)}
+                onInspect={() => onInspectPlugin(plugin.id, "shelf")}
+                onMove={() => onMovePlugin(plugin.id, "to_global")}
+              />
+            ))}
+          </motion.div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 2. Shelf Skills */}
-      <section>
-        <div className="ps-section-header">
-          <button
-            type="button"
-            className="ps-collapsible-btn"
-            onClick={() => setShelfSkillsExpanded((v) => !v)}
-            aria-expanded={shelfSkillsExpanded}
+      <CollapsibleSection
+        title="Shelf Skills"
+        count={filteredShelfSkills.length}
+        badge={activeProject ? "Per-project" : undefined}
+        expanded={shelfSkillsExpanded}
+        onToggle={() => setShelfSkillsExpanded((v) => !v)}
+      >
+        {shelfSkills.length === 0 ? (
+          <div className="ps-banner ps-banner-neutral">
+            No shelf skills yet. Move a global skill to Shelf or add a library folder with a{" "}
+            <code>skills/</code> subdirectory.
+          </div>
+        ) : filteredShelfSkills.length === 0 ? (
+          <div className="ps-banner ps-banner-neutral">
+            No shelf skills match “{query}”.
+          </div>
+        ) : (
+          <motion.div
+            className="ps-grid"
+            variants={listVariants}
+            initial="hidden"
+            animate="show"
           >
-            {shelfSkillsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>
-              Shelf Skills <span className="ps-tab-count">{filteredShelfSkills.length}</span>
-            </span>
-          </button>
-          {activeProject && (
-            <span style={{ fontSize: 11.5, color: "var(--ps-text-tertiary)" }}>
-              Per-project
-            </span>
-          )}
-        </div>
-
-        {shelfSkillsExpanded && (
-          <>
-            {shelfSkills.length === 0 ? (
-              <div className="ps-banner ps-banner-neutral">
-                No shelf skills yet. Move a global skill to Shelf or add a library folder with a{" "}
-                <code>skills/</code> subdirectory.
-              </div>
-            ) : filteredShelfSkills.length === 0 ? (
-              <div className="ps-banner ps-banner-neutral">
-                No shelf skills match “{query}”.
-              </div>
-            ) : (
-              <motion.div
-                className="ps-grid"
-                variants={listVariants}
-                initial="hidden"
-                animate="show"
-              >
-                {filteredShelfSkills.map((skill) => (
-                  <SkillCard
-                    key={skill.id}
-                    skill={skill}
-                    enabled={enabledSkillsSet.has(skill.id)}
-                    canToggle={canToggleSkills}
-                    isInspected={inspectedKey === `skill:shelf:${skill.id}`}
-                    onToggle={(next) => onToggleSkill(skill.id, next)}
-                    onInspect={() => onInspectSkill(skill.id, "shelf")}
-                    onMove={() => onMoveSkill(skill.id, "to_global")}
-                  />
-                ))}
-              </motion.div>
-            )}
-          </>
+            {filteredShelfSkills.map((skill) => (
+              <SkillCard
+                key={skill.id}
+                skill={skill}
+                enabled={enabledSkillsSet.has(skill.id)}
+                canToggle={canToggleSkills}
+                isInspected={inspectedKey === `skill:shelf:${skill.id}`}
+                onToggle={(next) => onToggleSkill(skill.id, next)}
+                onInspect={() => onInspectSkill(skill.id, "shelf")}
+                onMove={() => onMoveSkill(skill.id, "to_global")}
+              />
+            ))}
+          </motion.div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 3. Global Plugins */}
-      <section>
-        <div className="ps-section-header">
-          <button
-            type="button"
-            className="ps-collapsible-btn"
-            onClick={() => setGlobalPluginsExpanded((v) => !v)}
-            aria-expanded={globalPluginsExpanded}
+      <CollapsibleSection
+        title="Global Plugins"
+        count={filteredGlobalPlugins.length}
+        badge="Always active"
+        expanded={globalPluginsExpanded}
+        onToggle={() => setGlobalPluginsExpanded((v) => !v)}
+      >
+        {filteredGlobalPlugins.length === 0 ? (
+          <div className="ps-banner ps-banner-neutral">
+            {normalizedQuery
+              ? `No global plugins match “${query}”.`
+              : "No global plugins found."}
+          </div>
+        ) : (
+          <motion.div
+            className="ps-grid"
+            variants={listVariants}
+            initial="hidden"
+            animate="show"
           >
-            {globalPluginsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>
-              Global Plugins <span className="ps-tab-count">{filteredGlobalPlugins.length}</span>
-            </span>
-          </button>
-          <span style={{ fontSize: 11.5, color: "var(--ps-text-tertiary)" }}>
-            Always active
-          </span>
-        </div>
-
-        {globalPluginsExpanded && (
-          <>
-            {filteredGlobalPlugins.length === 0 ? (
-              <div className="ps-banner ps-banner-neutral">
-                {normalizedQuery
-                  ? `No global plugins match “${query}”.`
-                  : "No global plugins found."}
-              </div>
-            ) : (
-              <motion.div
-                className="ps-grid"
-                variants={listVariants}
-                initial="hidden"
-                animate="show"
-              >
-                {filteredGlobalPlugins.map((plugin) => (
-                  <PluginCard
-                    key={plugin.id}
-                    plugin={plugin}
-                    isInspected={inspectedKey === `plugin:global:${plugin.id}`}
-                    onInspect={() => onInspectPlugin(plugin.id, "global")}
-                    onMove={() => onMovePlugin(plugin.id, "to_shelf")}
-                  />
-                ))}
-              </motion.div>
-            )}
-          </>
+            {filteredGlobalPlugins.map((plugin) => (
+              <PluginCard
+                key={plugin.id}
+                plugin={plugin}
+                isInspected={inspectedKey === `plugin:global:${plugin.id}`}
+                onInspect={() => onInspectPlugin(plugin.id, "global")}
+                onMove={() => onMovePlugin(plugin.id, "to_shelf")}
+              />
+            ))}
+          </motion.div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 4. Global Skills */}
-      <section>
-        <div className="ps-section-header">
-          <button
-            type="button"
-            className="ps-collapsible-btn"
-            onClick={() => setGlobalSkillsExpanded((v) => !v)}
-            aria-expanded={globalSkillsExpanded}
+      <CollapsibleSection
+        title="Global Skills"
+        count={filteredGlobalSkills.length}
+        badge="Always active"
+        expanded={globalSkillsExpanded}
+        onToggle={() => setGlobalSkillsExpanded((v) => !v)}
+      >
+        {filteredGlobalSkills.length === 0 ? (
+          <div className="ps-banner ps-banner-neutral">
+            {normalizedQuery
+              ? `No global skills match “${query}”.`
+              : "No global skills found."}
+          </div>
+        ) : (
+          <motion.div
+            className="ps-grid"
+            variants={listVariants}
+            initial="hidden"
+            animate="show"
           >
-            {globalSkillsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>
-              Global Skills <span className="ps-tab-count">{filteredGlobalSkills.length}</span>
-            </span>
-          </button>
-          <span style={{ fontSize: 11.5, color: "var(--ps-text-tertiary)" }}>
-            Always active
-          </span>
-        </div>
-
-        {globalSkillsExpanded && (
-          <>
-            {filteredGlobalSkills.length === 0 ? (
-              <div className="ps-banner ps-banner-neutral">
-                {normalizedQuery
-                  ? `No global skills match “${query}”.`
-                  : "No global skills found."}
-              </div>
-            ) : (
-              <motion.div
-                className="ps-grid"
-                variants={listVariants}
-                initial="hidden"
-                animate="show"
-              >
-                {filteredGlobalSkills.map((skill) => (
-                  <SkillCard
-                    key={skill.id}
-                    skill={skill}
-                    isInspected={inspectedKey === `skill:global:${skill.id}`}
-                    onInspect={() => onInspectSkill(skill.id, "global")}
-                    onMove={() => onMoveSkill(skill.id, "to_shelf")}
-                  />
-                ))}
-              </motion.div>
-            )}
-          </>
+            {filteredGlobalSkills.map((skill) => (
+              <SkillCard
+                key={skill.id}
+                skill={skill}
+                isInspected={inspectedKey === `skill:global:${skill.id}`}
+                onInspect={() => onInspectSkill(skill.id, "global")}
+                onMove={() => onMoveSkill(skill.id, "to_shelf")}
+              />
+            ))}
+          </motion.div>
         )}
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }
