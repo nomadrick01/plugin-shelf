@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { handlePreInvocation } from "../src/server/hook-pre-invocation.js";
+import { handlePreInvocation, isUsefulWorkspaceDir } from "../src/server/hook-pre-invocation.js";
 import { StateStore } from "../src/server/state-store.js";
 
 describe("hook-pre-invocation", () => {
@@ -38,6 +38,41 @@ describe("hook-pre-invocation", () => {
         artifactDirectoryPath: artifactDir,
         invocationNum: 1,
       },
+      { pluginRoot, dataDir, ignoredRoots: [] }
+    );
+    expect(out).toEqual({});
+  });
+
+  it("skips projectless conversations with empty workspacePaths even when cwd is set", async () => {
+    const out = await handlePreInvocation(
+      {
+        conversationId: "conv-no-ws",
+        workspacePaths: [],
+        cwd: workspaceDir,
+        artifactDirectoryPath: artifactDir,
+        invocationNum: 0,
+      },
+      { pluginRoot, dataDir, ignoredRoots: [] }
+    );
+    expect(out).toEqual({});
+
+    const store = new StateStore(path.join(dataDir, "state.json"));
+    const state = await store.read();
+    expect(state.projects).toHaveLength(0);
+  });
+
+  it("ignores internal .gemini and temp directories by default", async () => {
+    expect(isUsefulWorkspaceDir(path.join(os.homedir(), ".gemini", "antigravity", "scratch"), pluginRoot)).toBe(false);
+    expect(isUsefulWorkspaceDir(path.join(os.tmpdir(), "ephemeral-proj"), pluginRoot)).toBe(false);
+    expect(isUsefulWorkspaceDir("/tmp/ephemeral-proj", pluginRoot)).toBe(false);
+
+    const out = await handlePreInvocation(
+      {
+        conversationId: "conv-tmp",
+        workspacePaths: [workspaceDir],
+        artifactDirectoryPath: artifactDir,
+        invocationNum: 0,
+      },
       { pluginRoot, dataDir }
     );
     expect(out).toEqual({});
@@ -51,7 +86,7 @@ describe("hook-pre-invocation", () => {
         artifactDirectoryPath: artifactDir,
         invocationNum: 0,
       },
-      { pluginRoot, dataDir }
+      { pluginRoot, dataDir, ignoredRoots: [] }
     );
 
     expect(first.injectSteps).toHaveLength(1);
@@ -74,7 +109,7 @@ describe("hook-pre-invocation", () => {
         artifactDirectoryPath: artifactDir,
         invocationNum: 0,
       },
-      { pluginRoot, dataDir }
+      { pluginRoot, dataDir, ignoredRoots: [] }
     );
     expect(second).toEqual({});
   });
@@ -91,7 +126,7 @@ describe("hook-pre-invocation", () => {
         artifactDirectoryPath: artifactDir,
         invocationNum: 0,
       },
-      { pluginRoot, dataDir }
+      { pluginRoot, dataDir, ignoredRoots: [] }
     );
     expect(out).toEqual({});
   });
@@ -108,7 +143,7 @@ describe("hook-pre-invocation", () => {
         artifactDirectoryPath: artifactDir,
         invocationNum: 0,
       },
-      { pluginRoot, dataDir }
+      { pluginRoot, dataDir, ignoredRoots: [] }
     );
     expect(out).toEqual({});
   });

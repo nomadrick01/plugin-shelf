@@ -28,7 +28,27 @@ interface HookDebounceState {
   promptedConversations: Record<string, string>;
 }
 
-function isUsefulWorkspaceDir(candidate: string, pluginRoot: string): boolean {
+function getDefaultIgnoredRoots(): string[] {
+  const home = normalizeAbsolutePath(os.homedir());
+  return [
+    normalizeAbsolutePath(os.tmpdir()),
+    "/tmp",
+    "/private/tmp",
+    "/var/tmp",
+    path.join(home, ".gemini"),
+  ];
+}
+
+function isInsideDir(candidate: string, rootDir: string): boolean {
+  const normRoot = normalizeAbsolutePath(rootDir);
+  return candidate === normRoot || candidate.startsWith(normRoot + path.sep);
+}
+
+export function isUsefulWorkspaceDir(
+  candidate: string,
+  pluginRoot: string,
+  ignoredRoots: string[] = getDefaultIgnoredRoots()
+): boolean {
   const normalized = normalizeAbsolutePath(candidate);
   const root = path.parse(normalized).root;
   const home = normalizeAbsolutePath(os.homedir());
@@ -36,28 +56,31 @@ function isUsefulWorkspaceDir(candidate: string, pluginRoot: string): boolean {
   if (normalized === root || normalized === home || normalized === normPluginRoot) {
     return false;
   }
+  for (const ignored of ignoredRoots) {
+    if (isInsideDir(normalized, ignored)) {
+      return false;
+    }
+  }
   return true;
 }
 
 export async function resolveWorkspaceDir(
   input: PreInvocationInput,
-  pluginRoot: string
+  pluginRoot: string,
+  ignoredRoots?: string[]
 ): Promise<string | null> {
-  const candidates: string[] = [];
-  if (Array.isArray(input.workspacePaths)) {
-    for (const wp of input.workspacePaths) {
-      if (typeof wp === "string" && wp.trim()) {
-        candidates.push(wp.trim());
-      }
-    }
-  }
-  if (typeof input.cwd === "string" && input.cwd.trim()) {
-    candidates.push(input.cwd.trim());
+  // Require an explicit workspacePaths entry; never fall back to cwd
+  if (!Array.isArray(input.workspacePaths) || input.workspacePaths.length === 0) {
+    return null;
   }
 
-  for (const raw of candidates) {
-    const normalized = normalizeAbsolutePath(raw);
-    if (isUsefulWorkspaceDir(normalized, pluginRoot) && (await isDirectory(normalized))) {
+  for (const wp of input.workspacePaths) {
+    if (typeof wp !== "string" || !wp.trim()) continue;
+    const normalized = normalizeAbsolutePath(wp.trim());
+    if (
+      isUsefulWorkspaceDir(normalized, pluginRoot, ignoredRoots) &&
+      (await isDirectory(normalized))
+    ) {
       return normalized;
     }
   }
@@ -82,6 +105,7 @@ export async function handlePreInvocation(
   env: {
     pluginRoot: string;
     dataDir: string;
+    ignoredRoots?: string[];
   }
 ): Promise<PreInvocationOutput> {
   // Only run on the first model call of a user turn
@@ -89,7 +113,7 @@ export async function handlePreInvocation(
     return {};
   }
 
-  const workspaceDir = await resolveWorkspaceDir(input, env.pluginRoot);
+  const workspaceDir = await resolveWorkspaceDir(input, env.pluginRoot, env.ignoredRoots);
   if (!workspaceDir) {
     return {};
   }
