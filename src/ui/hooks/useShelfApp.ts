@@ -137,7 +137,7 @@ export function useShelfApp() {
 
   useEffect(() => {
     let cancelled = false;
-    const app = new McpApp({ name: "plugin-shelf", version: "0.2.0" });
+    const app = new McpApp({ name: "plugin-shelf", version: "0.2.1" });
     appRef.current = app;
 
     // Register ALL handlers BEFORE calling app.connect()

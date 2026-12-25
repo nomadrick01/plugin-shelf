@@ -1,6 +1,6 @@
 {
   "name": "plugin-shelf",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Switch Antigravity plugins per project with reusable presets, a dedicated shelf library, and a built-in plugin inspector.",
   "type": "module",
   "private": true,
