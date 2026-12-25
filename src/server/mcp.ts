@@ -133,7 +133,7 @@ export function createShelfMcpServer(config: ShelfConfig): McpServer {
 
   const server = new McpServer({
     name: "plugin-shelf",
-    version: "0.1.0",
+    version: "0.2.0",
   });
 
   // UI Resource (read fresh from disk on every request so UI rebuilds take effect on reload)
