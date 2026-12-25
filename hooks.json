@@ -1,0 +1,11 @@
+{
+  "plugin-shelf-init-check": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./dist/server/hook-pre-invocation.js",
+        "timeout": 10
+      }
+    ]
+  }
+}
